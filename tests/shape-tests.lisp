@@ -195,3 +195,22 @@
     (is (= 19 (voxel-part-count part)))
     (is (zerop (voxel-at doc 4 1 4)))
     (is (= 5 (voxel-at doc 4 0 4)) "Deux couches seulement.")))
+
+(test mouse-sphere-is-round
+  (let* ((doc (voxelite::make-document :model (voxelite::make-new-model '(16 16 16))))
+         (pose (posed doc))
+         (pick (voxelite::make-pick))
+         (part (voxelite::doc-part doc))
+         (matrix (voxel-pose-matrix pose 0)))
+    (setf (voxelite::doc-shape doc) :sphere (voxelite::doc-color doc) 2)
+    ;; Du sol en (8 0 8) à (12 0 12) : une boule de 5, posée sur le sol.
+    (voxelite::pick-ray pick part matrix 0.5f0 20f0 0.5f0 0f0 -1f0 0f0)
+    (let ((stroke (voxelite::begin-stroke doc pick)))
+      (voxelite::continue-stroke doc stroke pick matrix 4.5f0 20f0 4.5f0 0f0 -1f0 0f0)
+      (is (= 2 (voxel-at doc 10 4 10)) "Haute de 5.")
+      (is (zerop (voxel-at doc 10 5 10)))
+      (voxelite::stroke-thicken doc stroke -2)
+      (is (zerop (voxel-at doc 10 4 10)) "La molette l'aplatit.")
+      (voxelite::stroke-thicken doc stroke -10)
+      (is (= 2 (voxel-at doc 10 0 10)) "Jusqu'à un disque.")
+      (voxelite::end-stroke doc))))

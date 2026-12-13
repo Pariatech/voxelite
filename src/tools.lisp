@@ -11,7 +11,8 @@
 ;;; - Ligne, boîte, sphère : du point de départ au point sous la souris, sur le
 ;;;   plan de la face visée au départ ; la molette pendant le glisser donne
 ;;;   l'épaisseur le long de la normale (vers l'extérieur pour poser, vers
-;;;   l'intérieur sinon). L'aperçu est la forme elle-même : à chaque changement,
+;;;   l'intérieur sinon) ; une sphère est ronde d'office (épaisseur = le plus
+;;;   petit côté du rectangle), la molette corrige. L'aperçu est la forme elle-même : à chaque changement,
 ;;;   l'entrée en cours est défaite puis refaite (DOC-REVERT-EDIT).
 ;;; - Remplissage (un clic) : poser remplit une zone vide fermée, dans le plan
 ;;;   de la face visée : celle de la case visée (le sol au milieu d'un
@@ -140,13 +141,30 @@ Renvoie le trait (ou NIL : rien à faire, ou remplissage déjà fait)."
                     (draw-stroke-shape doc stroke part x y z)
                     stroke)))))))))
 
+(defun sphere-depth (stroke x y z)
+  "Épaisseur ajoutée d'office à une sphère tirée jusqu'à (X Y Z) : le plus
+petit côté du rectangle dans le plan, pour qu'elle soit ronde."
+  (let ((dx (abs (- x (stroke-start-x stroke))))
+        (dy (abs (- y (stroke-start-y stroke))))
+        (dz (abs (- z (stroke-start-z stroke)))))
+    (case (stroke-axis stroke)
+      (0 (min dy dz))
+      (1 (min dx dz))
+      (t (min dx dy)))))
+
+(defun stroke-extra (stroke x y z)
+  "Cases ajoutées le long de l'axe du trait pour une forme tirée jusqu'à
+(X Y Z) : la molette, plus la profondeur d'une sphère ronde."
+  (max 0 (+ (stroke-thickness stroke)
+            (if (eq (stroke-shape stroke) :sphere) (sphere-depth stroke x y z) 0))))
+
 (defun draw-stroke-shape (doc stroke part x y z)
   "Voxel : applique l'outil à (X Y Z). Forme : refait l'aperçu du départ à
 (X Y Z), épaissi le long de l'axe du trait."
   (let ((tool (stroke-tool stroke)))
     (if (eq (stroke-shape stroke) :voxel)
         (apply-tool doc tool part x y z (stroke-axis stroke) (stroke-direction stroke))
-        (let ((extra (* (stroke-thickness stroke) (stroke-direction stroke)))
+        (let ((extra (* (stroke-extra stroke x y z) (stroke-direction stroke)))
               (select (eq (stroke-shape stroke) :select)))
           (unless select (doc-revert-edit doc))
           (multiple-value-bind (ex ey ez)
@@ -163,9 +181,15 @@ Renvoie le trait (ou NIL : rien à faire, ou remplissage déjà fait)."
                             ex ey ez :hollow (doc-hollow-p doc))))))))
 
 (defun stroke-thicken (doc stroke steps)
-  "Molette pendant une forme : épaisseur + STEPS (au moins 0), aperçu refait."
+  "Molette pendant une forme : épaisseur + STEPS (jamais sous une épaisseur
+nulle), aperçu refait. Pour une sphère, la molette corrige sa profondeur ronde."
   (unless (eq (stroke-shape stroke) :voxel)
-    (setf (stroke-thickness stroke) (max 0 (+ (stroke-thickness stroke) steps)))
+    (setf (stroke-thickness stroke)
+          (max (if (eq (stroke-shape stroke) :sphere)
+                   (- (sphere-depth stroke (stroke-last-x stroke) (stroke-last-y stroke)
+                                    (stroke-last-z stroke)))
+                   0)
+               (+ (stroke-thickness stroke) steps)))
     (when (/= (stroke-thickness stroke) (stroke-last-thickness stroke))
       (setf (stroke-last-thickness stroke) (stroke-thickness stroke))
       (draw-stroke-shape doc stroke (doc-part doc)
