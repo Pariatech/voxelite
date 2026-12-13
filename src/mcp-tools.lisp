@@ -40,7 +40,7 @@
 (defun selection-info (doc)
   (let ((box (doc-selection doc)))
     (and box (ht "from" (subseq box 0 3) "to" (subseq box 3)
-                 "floating" (json-value (doc-floating doc))))))
+                 "floating" (json-value (and (doc-floating doc) t))))))
 
 (defun part-info (model index)
   (let ((part (voxel-model-part model index)))
