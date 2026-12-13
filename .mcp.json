@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "voxelite": {
+      "type": "http",
+      "url": "http://127.0.0.1:7781/mcp",
+      "headers": {
+        "Authorization": "Bearer ${LISP_GAME_MCP_TOKEN}"
+      }
+    },
+    "game-console": {
+      "type": "stdio",
+      "command": "bun",
+      "args": [
+        "run",
+        "${GAME_KIT_DIR:-../game-kit}/bridge/server.ts"
+      ],
+      "env": {
+        "LISP_GAME_MCP_TOKEN": "${LISP_GAME_MCP_TOKEN}",
+        "GAME_NAME": "voxelite",
+        "GAME_MCP_SERVER": "voxelite",
+        "GAME_KIT_PORT": "7781"
+      }
+    }
+  }
+}

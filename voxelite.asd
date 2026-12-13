@@ -1,0 +1,22 @@
+(asdf:defsystem #:voxelite
+  :description "Éditeur de modèles en voxels (Common Lisp, game-kit, raylib)."
+  :author "Gabriel Pariat"
+  :license "MIT"
+  :depends-on (#:game-kit)
+  :serial t
+  :pathname "src"
+  :in-order-to ((asdf:test-op (asdf:test-op #:voxelite/tests)))
+  :components ((:file "package")
+               (:file "view")
+               (:file "editor-scene")
+               (:file "main")))
+
+(asdf:defsystem #:voxelite/tests
+  :depends-on (#:voxelite #:fiveam)
+  :pathname "tests"
+  :serial t
+  :components ((:file "package")
+               (:file "view-tests"))
+  :perform (asdf:test-op (o c)
+             (unless (uiop:symbol-call :fiveam :run! :voxelite)
+               (error "Des tests ont échoué."))))
