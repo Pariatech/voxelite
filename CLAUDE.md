@@ -15,10 +15,12 @@
 ## Structure
 - `src/package.lisp` : package.
 - `src/view.lisp` : vue de l'éditeur, sans raylib (testée) : orbite autour d'une cible (`view-orbit`, `view-pan`, `view-zoom`, `view-frame`) et vol libre (`view-toggle-fly`, `view-fly`) ; repose sur `camera-orbit` de game-kit.
-- `src/editor-scene.lisp` : scène principale. Rendu en pleine résolution (`window-pixel-size`) par le shader propre de game-kit (`use-flat-shader`) : grille au sol (axe X rouge, Z bleu) et modèle de démonstration (`*demo-cubes*`, en attendant le modèle voxel du jalon 1). Clic droit glissé : tourner ; milieu ou Maj + droit : déplacer ; molette : zoom ; F : cadrer ; Tab : vol libre (WASD/ZQSD, E/Q, Maj), Tab ou Échap pour revenir. Après un changement des maillages : `(reload-meshes (current-scene *state*))`.
+- `src/demo-model.lisp` : `make-demo-model`, modèle de démonstration en trois pièces (socle, tour enfant du socle, drapeau enfant de la tour, tourné autour de sa hampe), en attendant l'ouverture de fichiers.
+- `src/editor-scene.lisp` : scène principale. Rendu en pleine résolution (`window-pixel-size`) par le shader propre de game-kit (`use-flat-shader`) : grille au sol (axe X rouge, Z bleu) et le modèle (`scene-model`, un `voxel-model` de game-kit, avec son `voxel-renderer` et sa `voxel-pose` ; les chunks sales sont remaillés avant chaque dessin). Clic droit glissé : tourner ; milieu ou Maj + droit : déplacer ; molette : zoom ; F : cadrer ; Tab : vol libre (WASD/ZQSD, E/Q, Maj), Tab ou Échap pour revenir. Après un changement du code des maillages : `(reload-meshes (current-scene *state*))` ; de `make-demo-model` : `(reset-demo (current-scene *state*))`.
 - `src/main.lisp` : `*state*` et `main`.
 - `models/` : modèles d'exemple (vide pour l'instant).
 
 ## Plan
 - `docs/implementation.md` : document d'implémentation (décisions, ce qui va dans game-kit, format, exports, outils MCP, jalons). Le lire avant d'ajouter un système.
-- État : jalon 0 fait (projet, quaternions, `builder-quad-colors`, caméra en orbite, `camera-ray`, shader propre dans game-kit). Prochain : jalon 1, module `voxel-model` dans game-kit.
+- Les modèles (`voxel-model`, `voxel-part`, palette, maillage avec AO, pose, rendu) sont dans game-kit, `src/voxel-model.lisp` ; API dans son README, « Modèles en voxels ».
+- État : jalons 0 et 1 faits. Prochain : jalon 2 (visée, poser / enlever / peindre / pipette, palette à l'écran, annuler/rétablir, format `.vxl`, premiers outils `voxel_*`).

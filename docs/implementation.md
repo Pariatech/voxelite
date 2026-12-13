@@ -48,13 +48,13 @@ Un second programme à côté du shader PS1 : couleur du sommet × (ambiante + l
 
 ### 3.5 Modèles voxel (`voxel-model.lisp`)
 
-- `voxel-model` : palette (256 × RGBA en `(unsigned-byte 32)`), pièces, clips.
+- `voxel-model` : palette (256 × ARGB en `(unsigned-byte 32)`), pièces ; les clips viendront au jalon 6.
 - `voxel-part` : nom, parent, taille (w h d ≤ 256), voxels en `(simple-array (unsigned-byte 8) (*))` (index de palette), pivot (en voxels, peut être demi-entier), décalage au repos dans le parent.
 - `voxel-clip` : nom, durée, boucle ; par pièce, des pistes d'images clés (temps, translation, quaternion).
 - Lecture/écriture du format `.vxl` (§6).
-- Maillage : chunks de 32³ par pièce (une face visible coûte 4 sommets ; un chunk 32³ plein en damier dépasse 65 536 sommets, mais un modèle réel n'en approche pas ; si un chunk déborde, le couper en 16³). Faces cachées éliminées, AO par sommet à partir des 3 voisins de chaque coin.
-- `voxel-pose` : matrices monde par pièce pour un clip et un temps, préallouées (`pose-evaluate! pose model clip time`).
-- `draw-voxel-model shader instance pose model-matrix`.
+- Maillage : chunks de 16³ par pièce : au pire (damier) 12 288 faces, sous les 16 384 quads d'un maillage, donc jamais de débordement. Faces cachées éliminées, AO par sommet à partir des 3 voisins de chaque coin, dans la pièce seulement.
+- `voxel-pose` : matrices par pièce, préallouées. `voxel-pose-rest!` (pose de repos) au jalon 1 ; `pose-evaluate! pose model clip time` au jalon 6.
+- `voxel-renderer` (maillages GPU des chunks, `voxel-renderer-sync`) et `draw-voxel-model shader renderer pose root-matrix`.
 
 La grille de `grid.lisp` n'est pas reprise : elle est faite pour les mondes (types de cellules, escaliers, collisions), alors qu'une pièce n'a besoin que d'un octet par voxel et d'un maillage avec AO.
 
@@ -136,7 +136,7 @@ Chaque outil passe par `call-in-main-thread` et par les commandes du §2.4 : une
 ## 9. Jalons
 
 0. ✅ **Projet** : `voxelite.asd`, scripts (port 7781), `.mcp.json`, scène vide qui tourne, tests qui passent. Quaternions, `builder-quad-colors`, `camera-orbit`, shader propre dans game-kit.
-1. **Voir un modèle** : `voxel-model` (données, maillage par chunks avec AO, dessin), une pièce d'exemple codée en dur, caméra en orbite et vol libre, grille au sol.
+1. ✅ **Voir un modèle** : `voxel-model` (données, maillage par chunks avec AO, dessin), une pièce d'exemple codée en dur, caméra en orbite et vol libre, grille au sol.
 2. **Éditer** : visée, poser / enlever / peindre / pipette, palette à l'écran (premiers widgets), annuler/rétablir, lecture/écriture `.vxl`. Outils `voxel_info`, `voxel_slice`, `voxel_set`, `voxel_file`, `voxel_undo`.
 3. **Outils complets** : formes, remplissage, symétrie, sélection et presse-papiers ; `voxel_shape`, `voxel_palette`. → *premier jalon utilisable.*
 4. **Pièces** : arbre de pièces, pivots, gizmo, panneau ; `voxel_part`.
@@ -152,6 +152,7 @@ Sans fenêtre (`sbcl --non-interactive --load scripts/test.lisp`) : quaternions 
 ## 11. Risques et questions ouvertes
 
 - **Interface immédiate** : saisie de texte, focus et défilement demandent du soin ; commencer par le strict nécessaire (boutons, palette, liste de pièces).
+- **AO d'une pièce à l'autre** : l'occlusion ne voit que la pièce (le pied d'une pièce posée sur une autre n'est pas assombri). Voulu, puisque les pièces bougent ; à revoir si c'est gênant sur des modèles statiques en plusieurs pièces.
 - **AO et maillage glouton** sont incompatibles : l'éditeur maille sans fusion (avec AO), les exports fusionnent (sans AO, ou AO cuite en texture plus tard).
 - **Taille de l'historique** sur des remplissages de 256³ (16 Mo par entrée au pire) : plafond en octets, et entrées compactes (indices + valeurs).
 - **Interpolation des rotations libres** : les voxels tournés ne sont plus alignés ; c'est voulu pour l'animation, mais l'édition se fait toujours en pose de repos.

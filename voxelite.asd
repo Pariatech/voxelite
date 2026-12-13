@@ -8,6 +8,7 @@
   :in-order-to ((asdf:test-op (asdf:test-op #:voxelite/tests)))
   :components ((:file "package")
                (:file "view")
+               (:file "demo-model")
                (:file "editor-scene")
                (:file "main")))
 
@@ -16,7 +17,8 @@
   :pathname "tests"
   :serial t
   :components ((:file "package")
-               (:file "view-tests"))
+               (:file "view-tests")
+               (:file "demo-tests"))
   :perform (asdf:test-op (o c)
              (unless (uiop:symbol-call :fiveam :run! :voxelite)
                (error "Des tests ont échoué."))))

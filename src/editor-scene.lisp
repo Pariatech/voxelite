@@ -1,16 +1,17 @@
 (in-package #:voxelite)
 
-;;; Scène de l'éditeur (jalon 0) : la vue en orbite ou en vol libre, une grille
-;;; au sol et un petit modèle de démonstration, dessinés par le shader propre de
-;;; game-kit en pleine résolution. Le modèle de démonstration laisse la place au
-;;; modèle voxel au jalon 1.
+;;; Scène de l'éditeur : la vue en orbite ou en vol libre, une grille au sol et
+;;; le modèle voxel (VOXEL-MODEL de game-kit ; pour l'instant celui de
+;;; MAKE-DEMO-MODEL), dessinés par le shader propre de game-kit en pleine
+;;; résolution. Les chunks sales du modèle sont remaillés avant chaque dessin.
 ;;;
 ;;; Commandes : clic droit glissé : tourner ; clic du milieu ou Maj + clic
 ;;; droit glissé : déplacer la vue ; molette : zoom ; F : cadrer ; Tab : vol
 ;;; libre (souris pour regarder, ZQSD/WASD, E monter, A/Q descendre, Maj vite),
 ;;; Tab ou Échap pour revenir.
 ;;;
-;;; Après un changement des maillages : (reload-meshes (current-scene *state*)).
+;;; Après un changement du code des maillages : (reload-meshes (current-scene *state*)) ;
+;;; après un changement de MAKE-DEMO-MODEL : (reset-demo (current-scene *state*)).
 
 (defparameter *background* '(38 40 46) "Fond de la vue 3D (0 à 255).")
 (defparameter *light-direction* '(0.45f0 1f0 0.3f0) "Vers la lumière.")
@@ -19,57 +20,16 @@
 (defparameter *grid-half-size* 32 "La grille au sol va de -N à N voxels.")
 
 (defclass editor-scene (scene)
-  ((view :initform (make-view :target-y 2f0) :accessor scene-view)
+  ((view :initform (make-view :target-y 6f0 :distance 40f0) :accessor scene-view)
    (target :initform (make-instance 'render-target) :reader scene-target)
    (grid-mesh :initform nil :accessor scene-grid-mesh)
-   (demo-mesh :initform nil :accessor scene-demo-mesh)
+   (model :initform (make-demo-model) :accessor scene-model)
+   (renderer :initform (make-voxel-renderer) :reader scene-renderer)
+   (pose :initform (make-voxel-pose) :reader scene-pose)
    (dragging :initform nil :accessor scene-dragging
              :documentation "NIL, :ORBIT ou :PAN pendant un glisser.")))
 
 ;;; Maillages
-
-(defun cube-faces (builder x y z r g b)
-  "Les six faces du cube de voxel (X Y Z)–(X+1 Y+1 Z+1), couleur R G B, les
-coins du bas plus sombres (essai de la couleur par coin)."
-  (let ((x0 (float x 1f0)) (y0 (float y 1f0)) (z0 (float z 1f0)))
-    (let ((x1 (+ x0 1f0)) (y1 (+ y0 1f0)) (z1 (+ z0 1f0))
-          (dr (* 0.55f0 r)) (dg (* 0.55f0 g)) (db (* 0.55f0 b)))
-      (macrolet ((side (&rest corners)
-                   `(builder-quad-colors builder ,@corners 0f0 0f0 1f0 1f0
-                                         dr dg db dr dg db r g b r g b))
-                 (flat (shade &rest corners)
-                   `(let ((r (* ,shade r)) (g (* ,shade g)) (b (* ,shade b)))
-                      (builder-quad-colors builder ,@corners 0f0 0f0 1f0 1f0
-                                           r g b r g b r g b r g b))))
-        (side x1 y0 z1 x1 y0 z0 x1 y1 z0 x1 y1 z1)   ; +X
-        (side x0 y0 z0 x0 y0 z1 x0 y1 z1 x0 y1 z0)   ; -X
-        (side x0 y0 z1 x1 y0 z1 x1 y1 z1 x0 y1 z1)   ; +Z
-        (side x1 y0 z0 x0 y0 z0 x0 y1 z0 x1 y1 z0)   ; -Z
-        (flat 1f0 x0 y1 z1 x1 y1 z1 x1 y1 z0 x0 y1 z0) ; +Y
-        (flat 0.55f0 x0 y0 z0 x1 y0 z0 x1 y0 z1 x0 y0 z1))))) ; -Y
-
-(defparameter *demo-cubes*
-  (append
-   ;; Socle 8 × 8.
-   (loop for x from -4 below 4
-         append (loop for z from -4 below 4
-                      collect (list x 0 z (if (evenp (+ x z)) '(0.62 0.6 0.56) '(0.55 0.53 0.5)))))
-   ;; Tour rouge.
-   (loop for y from 1 to 4
-         append (loop for (x z) in '((-3 -3) (-2 -3) (-3 -2) (-2 -2))
-                      collect (list x y z '(0.8 0.25 0.2))))
-   ;; Marches bleues.
-   (loop for i from 0 below 4
-         append (loop for y from 1 to (1+ i) collect (list i y 2 '(0.25 0.45 0.85))))
-   ;; Un cube jaune en l'air.
-   (list (list 1 4 -2 '(0.95 0.8 0.25))))
-  "Le modèle de démonstration : (x y z (r g b)) par cube.")
-
-(defun build-demo-mesh ()
-  (let ((builder (make-mesh-builder (* 6 (length *demo-cubes*)))))
-    (loop for (x y z (r g b)) in *demo-cubes*
-          do (cube-faces builder x y z (float r 1f0) (float g 1f0) (float b 1f0)))
-    (load-mesh builder)))
 
 (defun build-grid-mesh ()
   "Lignes de la grille au sol (Y = 0), en quads fins tournés vers le haut : une
@@ -96,32 +56,34 @@ ligne sur 8 plus claire, l'axe X en rouge, l'axe Z en bleu."
     (load-mesh builder)))
 
 (defun ensure-meshes (scene)
-  "Charge les maillages au premier dessin (thread principal, contexte GL)."
+  "Charge la grille au premier dessin (thread principal, contexte GL) et refait
+les chunks sales du modèle."
   (unless (scene-grid-mesh scene)
     (setf (scene-grid-mesh scene) (build-grid-mesh)))
-  (unless (scene-demo-mesh scene)
-    (setf (scene-demo-mesh scene) (build-demo-mesh))))
+  (voxel-renderer-sync (scene-renderer scene) (scene-model scene))
+  (voxel-pose-rest! (scene-pose scene) (scene-model scene)))
 
 (defun unload-meshes (scene)
   (when (scene-grid-mesh scene)
     (unload-mesh (scene-grid-mesh scene))
     (setf (scene-grid-mesh scene) nil))
-  (when (scene-demo-mesh scene)
-    (unload-mesh (scene-demo-mesh scene))
-    (setf (scene-demo-mesh scene) nil)))
+  (unload-voxel-renderer (scene-renderer scene)))
 
 (defun reload-meshes (scene)
-  "Refait les maillages, après un changement de leur code ou de *DEMO-CUBES*."
+  "Refait tous les maillages, après un changement de leur code."
   (unload-meshes scene)
   (ensure-meshes scene)
   scene)
 
-(defun demo-bounds ()
-  (loop for (x y z) in *demo-cubes*
-        minimize x into x0 minimize y into y0 minimize z into z0
-        maximize x into x1 maximize y into y1 maximize z into z1
-        finally (return (values (float x0 1f0) (float y0 1f0) (float z0 1f0)
-                                (float (1+ x1) 1f0) (float (1+ y1) 1f0) (float (1+ z1) 1f0)))))
+(defun reset-demo (scene)
+  "Remplace le modèle par un modèle de démonstration neuf."
+  (setf (scene-model scene) (make-demo-model))
+  scene)
+
+(defun frame-model (scene)
+  (voxel-pose-rest! (scene-pose scene) (scene-model scene))
+  (multiple-value-call #'view-frame (scene-view scene)
+    (voxel-model-bounds (scene-model scene) (scene-pose scene))))
 
 ;;; Saisie
 
@@ -165,7 +127,7 @@ ligne sur 8 plus claire, l'axe X en rouge, l'axe Z en bleu."
     (let ((wheel (mouse-wheel-move)))
       (unless (zerop wheel) (view-zoom view wheel)))
     (when (key-pressed-p :key-f)
-      (multiple-value-call #'view-frame view (demo-bounds)))
+      (frame-model scene))
     (when (key-pressed-p :key-tab)
       (enter-fly scene))))
 
@@ -202,7 +164,7 @@ ligne sur 8 plus claire, l'axe X en rouge, l'axe Z en bleu."
       (let ((shader (use-flat-shader (view-camera view) lx ly lz *light* *ambient*))
             (white (white-texture)))
         (draw-mesh shader (scene-grid-mesh scene) white)
-        (draw-mesh shader (scene-demo-mesh scene) white)))
+        (draw-voxel-model shader (scene-renderer scene) (scene-pose scene))))
     (end-3d)
     (blit-render-target target 0 0 *window-width* *window-height*)
     (draw-hud scene)))
