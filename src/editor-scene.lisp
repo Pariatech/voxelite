@@ -1,14 +1,21 @@
 (in-package #:voxelite)
 
-;;; Scène de l'éditeur : la vue en orbite ou en vol libre, une grille au sol et
-;;; le modèle voxel (VOXEL-MODEL de game-kit ; pour l'instant celui de
-;;; MAKE-DEMO-MODEL), dessinés par le shader propre de game-kit en pleine
-;;; résolution. Les chunks sales du modèle sont remaillés avant chaque dessin.
+;;; Scène de l'éditeur : la vue (orbite ou vol libre), la grille au sol, le
+;;; modèle du document (DOCUMENT : modèle, fichier, outil, couleur,
+;;; historique), le curseur 3D et le panneau de droite. Rendu en pleine
+;;; résolution par le shader propre de game-kit ; les chunks sales du modèle
+;;; sont remaillés avant chaque dessin.
 ;;;
-;;; Commandes : clic droit glissé : tourner ; clic du milieu ou Maj + clic
-;;; droit glissé : déplacer la vue ; molette : zoom ; F : cadrer ; Tab : vol
-;;; libre (souris pour regarder, ZQSD/WASD, E monter, A/Q descendre, Maj vite),
-;;; Tab ou Échap pour revenir.
+;;; Vue : clic droit glissé : tourner ; clic du milieu ou Maj + clic droit
+;;; glissé : déplacer ; molette : zoom ; F : cadrer ; Tab : vol libre (souris
+;;; pour regarder, WASD/ZQSD, E monter, Q/A descendre, Maj vite), Tab ou Échap
+;;; pour revenir.
+;;; Édition : clic gauche (glisser : un trait) avec l'outil actif ; B poser,
+;;; E effacer, P peindre ; Alt + clic ou I : pipette ; [ et ] : couleur
+;;; précédente, suivante ; Ctrl/Cmd + Z : annuler ; Ctrl/Cmd + Maj + Z ou
+;;; Ctrl/Cmd + Y : rétablir ; Ctrl/Cmd + S : enregistrer. Les touches sont
+;;; physiques (disposition QWERTY) : Ctrl + W, à la place du Z en AZERTY,
+;;; annule aussi.
 ;;;
 ;;; Après un changement du code des maillages : (reload-meshes (current-scene *state*)) ;
 ;;; après un changement de MAKE-DEMO-MODEL : (reset-demo (current-scene *state*)).
@@ -18,16 +25,32 @@
 (defparameter *light* 0.7f0)
 (defparameter *ambient* 0.38f0)
 (defparameter *grid-half-size* 32 "La grille au sol va de -N à N voxels.")
+(defparameter *message-seconds* 4f0 "Durée d'affichage d'un message.")
 
 (defclass editor-scene (scene)
   ((view :initform (make-view :target-y 6f0 :distance 40f0) :accessor scene-view)
    (target :initform (make-instance 'render-target) :reader scene-target)
    (grid-mesh :initform nil :accessor scene-grid-mesh)
-   (model :initform (make-demo-model) :accessor scene-model)
+   (document :initform (make-document :model (make-demo-model)) :accessor scene-document)
    (renderer :initform (make-voxel-renderer) :reader scene-renderer)
    (pose :initform (make-voxel-pose) :reader scene-pose)
+   (pick :initform (make-pick) :reader scene-pick)
+   (stroke :initform nil :accessor scene-stroke)
+   (cursor-builder :initform (make-mesh-builder 72) :reader scene-cursor-builder)
+   (cursor-mesh :initform nil :accessor scene-cursor-mesh)
+   (outline-mesh :initform nil :accessor scene-outline-mesh)
+   (buffers :initform (make-instance 'panel-buffers) :reader scene-buffers)
+   (message :initform nil :accessor scene-message)
+   (message-time :initform 0f0 :accessor scene-message-time :type single-float)
    (dragging :initform nil :accessor scene-dragging
-             :documentation "NIL, :ORBIT ou :PAN pendant un glisser.")))
+             :documentation "NIL, :ORBIT ou :PAN pendant un glisser de la vue.")))
+
+(defun scene-model (scene) (doc-model (scene-document scene)))
+
+(defun say (scene format-control &rest arguments)
+  "Affiche un message dans le panneau pendant *MESSAGE-SECONDS*."
+  (setf (scene-message scene) (apply #'format nil format-control arguments)
+        (scene-message-time scene) *message-seconds*))
 
 ;;; Maillages
 
@@ -45,21 +68,27 @@ ligne sur 8 plus claire, l'axe X en rouge, l'axe Z en bleu."
                  (cond ((zerop i) (values 0.85 0.3 0.3 0.3 0.45 0.9))
                        ((zerop (mod i 8)) (values 0.4 0.42 0.46 0.4 0.42 0.46))
                        (t (values 0.26 0.27 0.3 0.26 0.27 0.3)))
-               ;; Ligne parallèle à X, en Z = C (l'axe X quand C = 0).
                (builder-quad builder (- extent) y (+ c half) extent y (+ c half)
                              extent y (- c half) (- extent) y (- c half)
                              0f0 0f0 1f0 1f0 (float xr 1f0) (float xg 1f0) (float xb 1f0))
-               ;; Ligne parallèle à Z, en X = C (l'axe Z quand C = 0).
                (builder-quad builder (- c half) y extent (+ c half) y extent
                              (+ c half) y (- extent) (- c half) y (- extent)
                              0f0 0f0 1f0 1f0 (float zr 1f0) (float zg 1f0) (float zb 1f0))))
     (load-mesh builder)))
 
 (defun ensure-meshes (scene)
-  "Charge la grille au premier dessin (thread principal, contexte GL) et refait
-les chunks sales du modèle."
+  "Charge la grille et le curseur au premier dessin (thread principal, contexte
+GL) et refait les chunks sales du modèle."
   (unless (scene-grid-mesh scene)
     (setf (scene-grid-mesh scene) (build-grid-mesh)))
+  ;; Les indices d'un maillage dynamique partent au chargement : le
+  ;; constructeur doit déjà être plein (72 quads, toujours le même motif).
+  (unless (and (scene-cursor-mesh scene) (scene-outline-mesh scene))
+    (build-cursor (scene-cursor-builder scene) 0 0 0 1f0 1f0 1f0))
+  (unless (scene-cursor-mesh scene)
+    (setf (scene-cursor-mesh scene) (load-mesh (scene-cursor-builder scene) :dynamic t)))
+  (unless (scene-outline-mesh scene)
+    (setf (scene-outline-mesh scene) (load-mesh (scene-cursor-builder scene) :dynamic t)))
   (voxel-renderer-sync (scene-renderer scene) (scene-model scene))
   (voxel-pose-rest! (scene-pose scene) (scene-model scene)))
 
@@ -67,6 +96,12 @@ les chunks sales du modèle."
   (when (scene-grid-mesh scene)
     (unload-mesh (scene-grid-mesh scene))
     (setf (scene-grid-mesh scene) nil))
+  (when (scene-cursor-mesh scene)
+    (unload-mesh (scene-cursor-mesh scene))
+    (setf (scene-cursor-mesh scene) nil))
+  (when (scene-outline-mesh scene)
+    (unload-mesh (scene-outline-mesh scene))
+    (setf (scene-outline-mesh scene) nil))
   (unload-voxel-renderer (scene-renderer scene)))
 
 (defun reload-meshes (scene)
@@ -75,10 +110,17 @@ les chunks sales du modèle."
   (ensure-meshes scene)
   scene)
 
+(defun set-document (scene doc)
+  "Remplace le document ouvert (le renderer suit les nouvelles pièces)."
+  (when (doc-edit (scene-document scene)) (end-edit (scene-document scene)))
+  (setf (scene-stroke scene) nil
+        (scene-document scene) doc)
+  (frame-model scene)
+  doc)
+
 (defun reset-demo (scene)
-  "Remplace le modèle par un modèle de démonstration neuf."
-  (setf (scene-model scene) (make-demo-model))
-  scene)
+  "Ouvre un modèle de démonstration neuf."
+  (set-document scene (make-document :model (make-demo-model))))
 
 (defun frame-model (scene)
   (voxel-pose-rest! (scene-pose scene) (scene-model scene))
@@ -95,6 +137,14 @@ les chunks sales du modèle."
 (defun shift-down-p ()
   (or (key-down-p :key-left-shift) (key-down-p :key-right-shift)))
 
+(defun command-down-p ()
+  "Ctrl, ou Cmd sous macOS."
+  (or (key-down-p :key-left-control) (key-down-p :key-right-control)
+      (key-down-p :key-left-super) (key-down-p :key-right-super)))
+
+(defun alt-down-p ()
+  (or (key-down-p :key-left-alt) (key-down-p :key-right-alt)))
+
 (defun enter-fly (scene)
   (setf (scene-dragging scene) nil)
   (view-toggle-fly (scene-view scene))
@@ -105,10 +155,73 @@ les chunks sales du modèle."
   (release-mouse)
   (setf (scene-dragging scene) nil))
 
+(defun mouse-ray (scene)
+  "Rayon de la souris dans le repère du modèle : origine et direction."
+  (multiple-value-bind (width height) (window-pixel-size)
+    (camera-ray (view-camera (scene-view scene))
+                (/ (float width 1f0) (float height 1f0))
+                (/ (float (mouse-x) 1f0) (float (max 1 *window-width*) 1f0))
+                (/ (float (mouse-y) 1f0) (float (max 1 *window-height*) 1f0)))))
+
+(defun active-part-matrix (scene)
+  (voxel-pose-matrix (scene-pose scene) (doc-active-part (scene-document scene))))
+
+(defun update-pick (scene)
+  "Vise sous la souris (la pièce active), sauf au-dessus du panneau."
+  (let ((pick (scene-pick scene)))
+    (if (or (mouse-over-panel-p) (scene-dragging scene))
+        (setf (pick-kind pick) nil)
+        (multiple-value-call #'pick-ray pick (doc-part (scene-document scene))
+          (active-part-matrix scene) (mouse-ray scene)))))
+
+(defun update-editing (scene)
+  "Clic gauche : panneau, pipette ou trait de l'outil actif."
+  (let ((doc (scene-document scene))
+        (pick (scene-pick scene)))
+    (cond ((scene-stroke scene)
+           (if (mouse-button-down-p :mouse-button-left)
+               (multiple-value-call #'continue-stroke doc (scene-stroke scene) pick
+                 (active-part-matrix scene) (mouse-ray scene))
+               (progn (end-stroke doc)
+                      (setf (scene-stroke scene) nil))))
+          ((mouse-button-pressed-p :mouse-button-left)
+           (cond ((mouse-over-panel-p) (panel-click doc (mouse-x) (mouse-y)))
+                 ((alt-down-p) (pick-color doc pick))
+                 (t (setf (scene-stroke scene) (begin-stroke doc pick))
+                    (when (and (null (scene-stroke scene)) (pick-kind pick)
+                               (eq (doc-tool doc) :place))
+                      (say scene "Hors de la pièce ~a." (voxel-part-name (doc-part doc))))))))))
+
+(defun update-shortcuts (scene)
+  (let ((doc (scene-document scene)))
+    (if (command-down-p)
+        (cond ((or (and (or (key-pressed-p :key-z :repeat t) (key-pressed-p :key-w :repeat t))
+                        (shift-down-p))
+                   (key-pressed-p :key-y :repeat t))
+               (unless (scene-stroke scene)
+                 (let ((label (doc-redo doc)))
+                   (say scene (if label "Rétabli : ~a" "Rien à rétablir.") label))))
+              ((or (key-pressed-p :key-z :repeat t) (key-pressed-p :key-w :repeat t))
+               (unless (scene-stroke scene)
+                 (let ((label (doc-undo doc)))
+                   (say scene (if label "Annulé : ~a" "Rien à annuler.") label))))
+              ((key-pressed-p :key-s)
+               (handler-case (say scene "Enregistré : ~a" (file-namestring (doc-save doc)))
+                 (error (e) (say scene "Échec de l'enregistrement : ~a" e)))))
+        (progn
+          (when (key-pressed-p :key-b) (setf (doc-tool doc) :place))
+          (when (key-pressed-p :key-e) (setf (doc-tool doc) :erase))
+          (when (key-pressed-p :key-p) (setf (doc-tool doc) :paint))
+          (when (key-pressed-p :key-i) (pick-color doc (scene-pick scene)))
+          (when (key-pressed-p :key-left-bracket :repeat t)
+            (setf (doc-color doc) (1+ (mod (- (doc-color doc) 2) 255))))
+          (when (key-pressed-p :key-right-bracket :repeat t)
+            (setf (doc-color doc) (1+ (mod (doc-color doc) 255))))))))
+
 (defun update-orbit (scene)
   (let ((view (scene-view scene)))
-    ;; Début et fin d'un glisser : la souris est capturée pendant le glisser,
-    ;; pour tourner sans buter sur les bords de l'écran.
+    ;; Début et fin d'un glisser de la vue : la souris est capturée pendant le
+    ;; glisser, pour tourner sans buter sur les bords de l'écran.
     (cond ((mouse-button-pressed-p :mouse-button-middle)
            (setf (scene-dragging scene) :pan)
            (capture-mouse))
@@ -125,16 +238,20 @@ les chunks sales du modèle."
         (:orbit (view-orbit view dx dy))
         (:pan (view-pan view dx dy))))
     (let ((wheel (mouse-wheel-move)))
-      (unless (zerop wheel) (view-zoom view wheel)))
-    (when (key-pressed-p :key-f)
+      (unless (or (zerop wheel) (mouse-over-panel-p)) (view-zoom view wheel)))
+    (voxel-pose-rest! (scene-pose scene) (scene-model scene))
+    (update-pick scene)
+    (update-editing scene)
+    (update-shortcuts scene)
+    (when (and (key-pressed-p :key-f) (not (command-down-p)))
       (frame-model scene))
-    (when (key-pressed-p :key-tab)
+    (when (and (key-pressed-p :key-tab) (not (scene-stroke scene)))
+      (setf (pick-kind (scene-pick scene)) nil)
       (enter-fly scene))))
 
 (defun update-fly (scene dt)
   (let ((view (scene-view scene)))
     (view-orbit view (mouse-delta-x) (mouse-delta-y))
-    ;; Touches physiques (disposition QWERTY) : WASD en QWERTY, ZQSD en AZERTY.
     (view-fly view
               (axis '(:key-w :key-up) '(:key-s :key-down))
               (axis '(:key-d :key-right) '(:key-a :key-left))
@@ -145,11 +262,40 @@ les chunks sales du modèle."
       (leave-fly scene))))
 
 (defmethod scene-update ((scene editor-scene) dt)
+  (when (plusp (scene-message-time scene))
+    (when (<= (decf (scene-message-time scene) (float dt 1f0)) 0f0)
+      (setf (scene-message scene) nil)))
   (if (eq (view-mode (scene-view scene)) :fly)
       (update-fly scene dt)
       (update-orbit scene)))
 
 ;;; Dessin
+
+(defun cursor-color (doc)
+  (ecase (doc-tool doc)
+    (:place (values 1f0 1f0 1f0))
+    (:erase (values 1f0 0.3f0 0.25f0))
+    (:paint (palette-rgb (aref (voxel-model-palette (doc-model doc)) (doc-color doc))))))
+
+(defun draw-cursor (scene shader)
+  (let ((pick (scene-pick scene))
+        (doc (scene-document scene)))
+    (when (and (pick-kind pick) (not (scene-dragging scene))
+               (or (eq (doc-tool doc) :place) (eq (pick-kind pick) :voxel)))
+      (multiple-value-bind (x y z) (if (eq (doc-tool doc) :place)
+                                       (pick-target pick)
+                                       (values (pick-x pick) (pick-y pick) (pick-z pick)))
+       (when (voxel-part-in-bounds-p (doc-part doc) x y z)
+        (multiple-value-bind (r g b) (cursor-color doc)
+          (build-cursor (scene-cursor-builder scene) x y z r g b))
+        (update-mesh (scene-cursor-mesh scene) (scene-cursor-builder scene))
+        (draw-mesh shader (scene-cursor-mesh scene) (white-texture) (active-part-matrix scene)))))))
+
+(defun draw-outline (scene shader)
+  "Contour de la pièce active : où l'on peut poser."
+  (build-part-outline (scene-cursor-builder scene) (doc-part (scene-document scene)))
+  (update-mesh (scene-outline-mesh scene) (scene-cursor-builder scene))
+  (draw-mesh shader (scene-outline-mesh scene) (white-texture) (active-part-matrix scene)))
 
 (defmethod scene-draw ((scene editor-scene))
   (ensure-meshes scene)
@@ -161,21 +307,23 @@ les chunks sales du modèle."
     (destructuring-bind (r g b) *background*
       (begin-3d target r g b))
     (destructuring-bind (lx ly lz) *light-direction*
-      (let ((shader (use-flat-shader (view-camera view) lx ly lz *light* *ambient*))
-            (white (white-texture)))
-        (draw-mesh shader (scene-grid-mesh scene) white)
-        (draw-voxel-model shader (scene-renderer scene) (scene-pose scene))))
+      (let ((shader (use-flat-shader (view-camera view) lx ly lz *light* *ambient*)))
+        (draw-mesh shader (scene-grid-mesh scene) (white-texture))
+        (draw-voxel-model shader (scene-renderer scene) (scene-pose scene))
+        (draw-outline scene shader)
+        (draw-cursor scene shader)))
     (end-3d)
     (blit-render-target target 0 0 *window-width* *window-height*)
-    (draw-hud scene)))
+    (draw-hud scene)
+    (draw-panel scene)))
 
 (defun draw-hud (scene)
   (let ((size (text-size 20))
         (fly (eq (view-mode (scene-view scene)) :fly)))
     (draw-text (if fly "Vol libre" "Orbite") 12 10 (text-size 24) :white)
     (draw-text (if fly
-                   "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Échap : orbite"
-                   "Clic droit : tourner   Milieu ou Maj + droit : déplacer   Molette : zoom   F : cadrer   Tab : vol libre")
+                   "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite"
+                   "Clic : outil   Alt+clic : pipette   Droit : tourner   Milieu : deplacer   Molette : zoom   F : cadrer   Tab : vol libre   Ctrl+Z/S")
                12 (- *window-height* size 10) size :lightgray)))
 
 (defmethod scene-exit ((scene editor-scene))
@@ -184,8 +332,22 @@ les chunks sales du modèle."
 
 (defmethod scene-snapshot ((scene editor-scene))
   (let* ((view (scene-view scene))
-         (camera (view-camera view)))
+         (camera (view-camera view))
+         (doc (scene-document scene))
+         (pick (scene-pick scene)))
     (ht "type" "editor"
+        "file" (or (doc-path doc) nil)
+        "modified" (json-value (doc-modified-p doc))
+        "tool" (string-downcase (doc-tool doc))
+        "color" (doc-color doc)
+        "active_part" (voxel-part-name (doc-part doc))
+        "pick" (if (pick-kind pick)
+                   (ht "kind" (string-downcase (pick-kind pick))
+                       "voxel" (list (pick-x pick) (pick-y pick) (pick-z pick))
+                       "normal" (list (pick-nx pick) (pick-ny pick) (pick-nz pick)))
+                   nil)
+        "undo" (length (history-undo (doc-history doc)))
+        "redo" (length (history-redo (doc-history doc)))
         "mode" (string-downcase (view-mode view))
         "target" (list (view-target-x view) (view-target-y view) (view-target-z view))
         "distance" (view-distance view)

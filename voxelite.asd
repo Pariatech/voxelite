@@ -9,7 +9,15 @@
   :components ((:file "package")
                (:file "view")
                (:file "demo-model")
+               (:file "history")
+               (:file "document")
+               (:file "pick")
+               (:file "tools")
+               (:file "ui")
+               (:file "panels")
+               (:file "cursor")
                (:file "editor-scene")
+               (:file "mcp-tools")
                (:file "main")))
 
 (asdf:defsystem #:voxelite/tests
@@ -18,7 +26,8 @@
   :serial t
   :components ((:file "package")
                (:file "view-tests")
-               (:file "demo-tests"))
+               (:file "demo-tests")
+               (:file "edit-tests"))
   :perform (asdf:test-op (o c)
              (unless (uiop:symbol-call :fiveam :run! :voxelite)
                (error "Des tests ont échoué."))))

@@ -51,7 +51,7 @@ Un second programme à côté du shader PS1 : couleur du sommet × (ambiante + l
 - `voxel-model` : palette (256 × ARGB en `(unsigned-byte 32)`), pièces ; les clips viendront au jalon 6.
 - `voxel-part` : nom, parent, taille (w h d ≤ 256), voxels en `(simple-array (unsigned-byte 8) (*))` (index de palette), pivot (en voxels, peut être demi-entier), décalage au repos dans le parent.
 - `voxel-clip` : nom, durée, boucle ; par pièce, des pistes d'images clés (temps, translation, quaternion).
-- Lecture/écriture du format `.vxl` (§6).
+- Lecture/écriture du format `.vxl` (§6), dans `voxel-file.lisp` ; `voxel-part-raycast` pour viser.
 - Maillage : chunks de 16³ par pièce : au pire (damier) 12 288 faces, sous les 16 384 quads d'un maillage, donc jamais de débordement. Faces cachées éliminées, AO par sommet à partir des 3 voisins de chaque coin, dans la pièce seulement.
 - `voxel-pose` : matrices par pièce, préallouées. `voxel-pose-rest!` (pose de repos) au jalon 1 ; `pose-evaluate! pose model clip time` au jalon 6.
 - `voxel-renderer` (maillages GPU des chunks, `voxel-renderer-sync`) et `draw-voxel-model shader renderer pose root-matrix`.
@@ -86,7 +86,8 @@ voxelite/
 
 ## 5. Édition
 
-- **Viser :** rayon de la souris transformé dans le repère de la pièce active (inverse de sa matrice de pose), puis DDA dans la pièce. Sur une pièce vide, le rayon touche le plan du sol de la pièce.
+- **Viser :** rayon de la souris transformé dans le repère de la pièce active (inverse de sa matrice de pose), puis DDA dans la pièce. Sans voxel touché, le rayon touche le sol de la pièce. Le contour de la pièce active est dessiné ; une case visée hors de la pièce est signalée (panneau en rouge, message au clic).
+- **Traits :** un glisser est une entrée d'historique. Poser continue sur le plan de la face visée au départ (pas d'empilement vers la caméra) ; effacer reste dans la couche du premier voxel ; peindre suit la souris.
 - **Modes de clic :** poser (sur la face visée), enlever, peindre ; Alt = pipette. Clic gauche : action ; clic droit : orbite ; bouton du milieu ou Maj + clic droit : déplacement de la vue ; molette : zoom ; F : cadrer la pièce ; Tab : orbite ↔ vol libre.
 - **Formes :** boîte et ligne par glisser (début → fin sur le plan de la face visée, hauteur ajustable à la molette), sphère/ellipsoïde dans une boîte, remplissage 3D connexe (même couleur) ou limité à une face.
 - **Symétrie :** axes X, Y et Z activables, autour du centre de la pièce ou d'un plan réglable ; appliquée dans `edit.lisp`, donc à tous les outils et aux outils MCP.
@@ -137,7 +138,7 @@ Chaque outil passe par `call-in-main-thread` et par les commandes du §2.4 : une
 
 0. ✅ **Projet** : `voxelite.asd`, scripts (port 7781), `.mcp.json`, scène vide qui tourne, tests qui passent. Quaternions, `builder-quad-colors`, `camera-orbit`, shader propre dans game-kit.
 1. ✅ **Voir un modèle** : `voxel-model` (données, maillage par chunks avec AO, dessin), une pièce d'exemple codée en dur, caméra en orbite et vol libre, grille au sol.
-2. **Éditer** : visée, poser / enlever / peindre / pipette, palette à l'écran (premiers widgets), annuler/rétablir, lecture/écriture `.vxl`. Outils `voxel_info`, `voxel_slice`, `voxel_set`, `voxel_file`, `voxel_undo`.
+2. ✅ **Éditer** : visée, poser / enlever / peindre / pipette, palette à l'écran (premiers widgets), annuler/rétablir, lecture/écriture `.vxl`. Outils `voxel_info`, `voxel_slice`, `voxel_set`, `voxel_file`, `voxel_undo`.
 3. **Outils complets** : formes, remplissage, symétrie, sélection et presse-papiers ; `voxel_shape`, `voxel_palette`. → *premier jalon utilisable.*
 4. **Pièces** : arbre de pièces, pivots, gizmo, panneau ; `voxel_part`.
 5. **Export OBJ puis glTF** (pose de repos).

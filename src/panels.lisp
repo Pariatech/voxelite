@@ -1,0 +1,136 @@
+(in-package #:voxelite)
+
+;;; Panneau de droite : fichier, outils, palette, couleur active, pièce, visée,
+;;; historique, dernier message. PANEL-LAYOUT donne les positions ; le dessin
+;;; (DRAW-PANEL) et les clics (PANEL-CLICK) l'utilisent tous les deux.
+
+(defparameter *panel-width* 248)
+(defparameter *panel-padding* 12)
+(defparameter *panel-tools* '(:place :erase :paint))
+(defparameter *tool-keys* '(:place "B" :erase "E" :paint "P"))
+
+(defun panel-x () (- *window-width* *panel-width*))
+
+(defun panel-swatch-size ()
+  (floor (- *panel-width* (* 2 *panel-padding*)) 16))
+
+(defun panel-layout ()
+  "Positions du panneau, en points : valeurs multiples
+x y-titre y-outils hauteur-bouton y-palette côté-case y-infos taille-texte."
+  (let* ((x (+ (panel-x) *panel-padding*))
+         (size (max 12 (text-size 30)))
+         (button (+ size 12))
+         (y-title *panel-padding*)
+         (y-tools (+ y-title size 14))
+         (y-palette (+ y-tools (* 3 (+ button 4)) 26))
+         (swatch (panel-swatch-size))
+         (y-info (+ y-palette (* 16 swatch) 14)))
+    (values x y-title y-tools button y-palette swatch y-info size)))
+
+(defun mouse-over-panel-p ()
+  (>= (mouse-x) (panel-x)))
+
+(defun panel-click (doc mx my)
+  "Clic gauche en (MX MY) sur le panneau : choisit un outil ou une couleur.
+Renvoie vrai si le clic a servi."
+  (multiple-value-bind (x y-title y-tools button y-palette swatch) (panel-layout)
+    (declare (ignore y-title))
+    (let ((width (- *panel-width* (* 2 *panel-padding*))))
+      (or (loop for tool in *panel-tools*
+                for y from y-tools by (+ button 4)
+                when (point-in-rect-p mx my x y width button)
+                  do (setf (doc-tool doc) tool) (return t))
+          (when (point-in-rect-p mx my x y-palette (* 16 swatch) (* 16 swatch))
+            (let ((index (+ (floor (- mx x) swatch) (* 16 (floor (- my y-palette) swatch)))))
+              (when (<= 1 index 255)
+                (setf (doc-color doc) index)
+                t)))))))
+
+(defclass panel-buffers ()
+  ((a :initform (make-text-buffer) :reader buffer-a)
+   (b :initform (make-text-buffer) :reader buffer-b)
+   (c :initform (make-text-buffer) :reader buffer-c))
+  (:documentation "Tampons des nombres du panneau."))
+
+(defun draw-panel (scene)
+  (let* ((doc (scene-document scene))
+         (model (doc-model doc))
+         (palette (voxel-model-palette model))
+         (buffers (scene-buffers scene))
+         (pick (scene-pick scene)))
+    (multiple-value-bind (x y-title y-tools button y-palette swatch y-info size) (panel-layout)
+      (let ((width (- *panel-width* (* 2 *panel-padding*)))
+            (mx (mouse-x)) (my (mouse-y)))
+        (draw-rectangle (panel-x) 0 *panel-width* *window-height* '(30 32 38))
+        ;; Fichier.
+        (let ((w (draw-label (doc-title doc) x y-title size :white)))
+          (when (doc-modified-p doc)
+            (draw-text " *" (+ x w) y-title size :orange)))
+        ;; Outils.
+        (loop for tool in *panel-tools*
+              for y from y-tools by (+ button 4)
+              do (draw-button (tool-label tool) x y width button (eq tool (doc-tool doc))
+                              (point-in-rect-p mx my x y width button) size)
+                 (draw-text (getf *tool-keys* tool) (- (+ x width) 8 (measure-text "M" size))
+                            (+ y (floor (- button size) 2)) size :gray))
+        ;; Palette : 16 × 16, l'index 0 (vide) en damier.
+        (draw-text "Palette   [ ]" x (- y-palette size 6) size :lightgray)
+        (dotimes (row 16)
+          (dotimes (column 16)
+            (let ((index (+ column (* 16 row)))
+                  (sx (+ x (* column swatch))) (sy (+ y-palette (* row swatch))))
+              (if (zerop index)
+                  (progn (draw-rectangle sx sy swatch swatch '(90 90 90))
+                         (draw-rectangle sx sy (floor swatch 2) (floor swatch 2) '(150 150 150)))
+                  (draw-rectangle sx sy swatch swatch (argb-color (aref palette index)))))))
+        (let ((color (doc-color doc)))
+          (draw-frame (- (+ x (* swatch (mod color 16))) 1) (- (+ y-palette (* swatch (floor color 16))) 1)
+                      (+ swatch 2) (+ swatch 2) 2 :white))
+        ;; Couleur active.
+        (let ((big (* 2 size)) (line (+ size 8)))
+          (draw-rectangle x y-info big big (argb-color (aref palette (doc-color doc))))
+          (draw-frame x y-info big big 1 :gray)
+          (let ((tx (+ x big 10)))
+            (incf tx (draw-label "Couleur " tx (+ y-info (floor (- big size) 2)) size :lightgray))
+            (draw-number (doc-color doc) (buffer-a buffers) tx (+ y-info (floor (- big size) 2)) size :white))
+          ;; Pièce active.
+          (let* ((part (doc-part doc))
+                 (y (+ y-info big 12))
+                 (tx x))
+            (incf tx (draw-label "Pièce " tx y size :lightgray))
+            (incf tx (draw-label (voxel-part-name part) tx y size :white))
+            (incf tx (draw-label "  " tx y size :white))
+            (incf tx (draw-number (voxel-part-width part) (buffer-a buffers) tx y size :gray))
+            (incf tx (draw-label "×" tx y size :gray))
+            (incf tx (draw-number (voxel-part-height part) (buffer-b buffers) tx y size :gray))
+            (incf tx (draw-label "×" tx y size :gray))
+            (draw-number (voxel-part-depth part) (buffer-c buffers) tx y size :gray)
+            ;; Visée.
+            (incf y line)
+            (setf tx (+ x (draw-label "Visée " x y size :lightgray)))
+            (if (or (eq (pick-kind pick) :voxel)
+                    (and (pick-kind pick) (eq (doc-tool doc) :place)))
+                (multiple-value-bind (px py pz)
+                    (if (eq (doc-tool doc) :place)
+                        (pick-target pick)
+                        (values (pick-x pick) (pick-y pick) (pick-z pick)))
+                  (let ((color (if (voxel-part-in-bounds-p part px py pz) :white :red)))
+                    (incf tx (draw-number px (buffer-a buffers) tx y size color))
+                    (incf tx (draw-label " " tx y size color))
+                    (incf tx (draw-number py (buffer-b buffers) tx y size color))
+                    (incf tx (draw-label " " tx y size color))
+                    (incf tx (draw-number pz (buffer-c buffers) tx y size color))
+                    (unless (eq color :white)
+                      (draw-text "  hors pièce" tx y size :red))))
+                (draw-text "-" tx y size :gray))
+            ;; Historique.
+            (incf y line)
+            (setf tx (+ x (draw-label "Annuler " x y size :lightgray)))
+            (incf tx (draw-number (length (history-undo (doc-history doc))) (buffer-a buffers)
+                                  tx y size :white))
+            (incf tx (draw-label "   Rétablir " tx y size :lightgray))
+            (draw-number (length (history-redo (doc-history doc))) (buffer-b buffers) tx y size :white)
+            ;; Message.
+            (when (scene-message scene)
+              (incf y (+ line 4))
+              (draw-text (scene-message scene) x y size :yellow))))))))
