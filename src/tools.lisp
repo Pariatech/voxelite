@@ -1,80 +1,159 @@
 (in-package #:voxelite)
 
-;;; Outils de la souris : poser, effacer, peindre, pipette.
+;;; Outils de la souris. L'action (poser, effacer, peindre) et la forme (voxel,
+;;; ligne, boîte, sphère, remplissage) se combinent ; la symétrie du document
+;;; s'applique à tout (EDIT-VOXEL). Un glisser du clic gauche est une seule
+;;; entrée d'historique.
 ;;;
-;;; Un glisser du clic gauche est une seule entrée d'historique (un trait).
-;;; - Poser : la première case est celle devant la face visée ; en glissant, on
-;;;   pose sur le plan de cette case (perpendiculaire à la face visée), pour
-;;;   ne pas s'empiler vers la caméra.
-;;; - Effacer : le voxel visé ; en glissant, seulement dans la couche du
-;;;   premier (même coordonnée le long de la normale), pour ne pas creuser.
-;;; - Peindre : le voxel visé, partout où passe la souris.
+;;; - Voxel (un trait) : poser commence devant la face visée et continue sur le
+;;;   plan de cette face (pas d'empilement vers la caméra) ; effacer reste dans
+;;;   la couche du premier voxel (pour ne pas creuser) ; peindre suit la souris.
+;;; - Ligne, boîte, sphère : du point de départ au point sous la souris, sur le
+;;;   plan de la face visée au départ ; la molette pendant le glisser donne
+;;;   l'épaisseur le long de la normale (vers l'extérieur pour poser, vers
+;;;   l'intérieur sinon). L'aperçu est la forme elle-même : à chaque changement,
+;;;   l'entrée en cours est défaite puis refaite (DOC-REVERT-EDIT).
+;;; - Remplissage (un clic) : poser remplit les cases vides connexes dans la
+;;;   couche de la face visée ; effacer et peindre agissent sur les voxels
+;;;   connexes de la même couleur, en 3D.
+;;; - Sélection : comme une boîte (glisser, molette pour l'épaisseur, vers
+;;;   l'intérieur), mais sans rien modifier ; un clic dans le vide désélectionne.
 ;;; - Pipette (Alt + clic, ou I) : la couleur du voxel visé devient la couleur
 ;;;   active.
 
 (defclass stroke ()
   ((tool :initarg :tool :reader stroke-tool)
+   (shape :initarg :shape :reader stroke-shape)
    (axis :initarg :axis :reader stroke-axis :type fixnum)
    (coordinate :initarg :coordinate :reader stroke-coordinate :type fixnum
-               :documentation "Indice des cases du trait le long de AXIS.")
+               :documentation "Indice des cases du départ le long de AXIS.")
    (plane :initarg :plane :initform 0f0 :reader stroke-plane :type single-float
-          :documentation "Poser : le plan de la face visée au départ, le long de AXIS.")
+          :documentation "Le plan de la face visée au départ, le long de AXIS.")
+   (direction :initarg :direction :initform 1 :reader stroke-direction :type fixnum
+              :documentation "Sens de l'épaisseur le long de AXIS (formes).")
+   (start-x :initarg :x :reader stroke-start-x :type fixnum)
+   (start-y :initarg :y :reader stroke-start-y :type fixnum)
+   (start-z :initarg :z :reader stroke-start-z :type fixnum)
+   (thickness :initform 0 :accessor stroke-thickness :type fixnum
+              :documentation "Cases ajoutées le long de AXIS (molette), formes seulement.")
    (last-x :initform most-negative-fixnum :accessor stroke-last-x)
    (last-y :initform 0 :accessor stroke-last-y)
-   (last-z :initform 0 :accessor stroke-last-z))
+   (last-z :initform 0 :accessor stroke-last-z)
+   (last-thickness :initform -1 :accessor stroke-last-thickness))
   (:documentation "Un glisser en cours."))
 
 (defparameter *tool-labels* '(:place "Poser" :erase "Effacer" :paint "Peindre"))
+(defparameter *shape-labels* '(:voxel "Voxel" :line "Ligne" :box "Boîte" :sphere "Sphère"
+                               :fill "Remplir" :select "Sélection"))
 
 (defun tool-label (tool) (getf *tool-labels* tool))
+(defun shape-label (shape) (getf *shape-labels* shape))
 
 (defun stroke-visit (stroke x y z)
   "Vrai si (X Y Z) n'est pas la dernière case du trait ; la note."
-  (unless (and (= x (stroke-last-x stroke)) (= y (stroke-last-y stroke)) (= z (stroke-last-z stroke)))
-    (setf (stroke-last-x stroke) x (stroke-last-y stroke) y (stroke-last-z stroke) z)
+  (unless (and (= x (stroke-last-x stroke)) (= y (stroke-last-y stroke)) (= z (stroke-last-z stroke))
+               (= (stroke-thickness stroke) (stroke-last-thickness stroke)))
+    (setf (stroke-last-x stroke) x (stroke-last-y stroke) y (stroke-last-z stroke) z
+          (stroke-last-thickness stroke) (stroke-thickness stroke))
     t))
 
 (defun apply-tool (doc tool part x y z)
-  "Applique TOOL à la case (X Y Z) de PART, dans l'entrée en cours."
-  (ecase tool
-    (:place (when (zerop (voxel-part-voxel part x y z))
-              (doc-set-voxel doc part x y z (doc-color doc))))
-    (:erase (doc-set-voxel doc part x y z 0))
-    (:paint (unless (zerop (voxel-part-voxel part x y z))
-              (doc-set-voxel doc part x y z (doc-color doc))))))
+  "Applique TOOL (avec la couleur et la symétrie du document) à la case (X Y Z)
+de PART, dans l'entrée en cours."
+  (edit-voxel doc part tool (doc-color doc) x y z))
+
+(defun stroke-label (tool shape)
+  (if (eq shape :voxel)
+      (tool-label tool)
+      (format nil "~a : ~(~a~)" (tool-label tool) (shape-label shape))))
+
+(defun start-cell (tool shape pick)
+  "Case de départ : le voxel visé pour sélectionner (la case du sol sinon),
+devant la face visée pour poser, le voxel visé sinon."
+  (if (if (eq shape :select) (not (eq (pick-kind pick) :voxel)) (eq tool :place))
+      (pick-target pick)
+      (values (pick-x pick) (pick-y pick) (pick-z pick))))
 
 (defun begin-stroke (doc pick)
-  "Commence un trait de l'outil du document là où vise PICK. Renvoie le trait,
-ou NIL s'il n'y a rien à faire."
+  "Commence un trait de l'outil et de la forme du document là où vise PICK.
+Renvoie le trait (ou NIL : rien à faire, ou remplissage déjà fait)."
   (let ((tool (doc-tool doc))
+        (shape (doc-shape doc))
         (part (doc-part doc)))
-    (when (and (pick-kind pick) (or (eq tool :place) (eq (pick-kind pick) :voxel)))
-      (let* ((axis (normal-axis (pick-nx pick) (pick-ny pick) (pick-nz pick))))
-        (multiple-value-bind (x y z) (if (eq tool :place)
-                                         (pick-target pick)
-                                         (values (pick-x pick) (pick-y pick) (pick-z pick)))
+    (when (and (eq shape :select) (null (pick-kind pick)))
+      (doc-deselect doc))
+    (when (and (pick-kind pick) (or (eq tool :place) (eq shape :select) (eq (pick-kind pick) :voxel)))
+      (let ((axis (normal-axis (pick-nx pick) (pick-ny pick) (pick-nz pick))))
+        (multiple-value-bind (x y z) (start-cell tool shape pick)
           (when (voxel-part-in-bounds-p part x y z)
-           (let* ((coordinate (case axis (0 x) (1 y) (t z)))
-                 (normal (case axis (0 (pick-nx pick)) (1 (pick-ny pick)) (t (pick-nz pick))))
-                 ;; La face visée est le côté de la case tourné vers le voxel touché.
-                 (stroke (make-instance 'stroke :tool tool :axis axis :coordinate coordinate
-                                                :plane (float (if (plusp normal) coordinate (1+ coordinate))
-                                                              1f0))))
-            (begin-edit doc (tool-label tool))
-            (stroke-visit stroke x y z)
-            (apply-tool doc tool part x y z)
-            stroke)))))))
+            (let* ((coordinate (case axis (0 x) (1 y) (t z)))
+                   (normal (case axis (0 (pick-nx pick)) (1 (pick-ny pick)) (t (pick-nz pick))))
+                   ;; La face visée : le plan entre le voxel touché et la case devant.
+                   (face (case axis (0 (+ (pick-x pick) (max normal 0)))
+                           (1 (+ (pick-y pick) (max normal 0)))
+                           (t (+ (pick-z pick) (max normal 0))))))
+              (if (eq shape :fill)
+                  (progn
+                    (with-edit (doc (stroke-label tool shape))
+                      (edit-fill doc part tool (doc-color doc) x y z (when (eq tool :place) axis)))
+                    nil)
+                  (let ((stroke (make-instance 'stroke :tool tool :shape shape :axis axis
+                                                       :coordinate coordinate
+                                                       :plane (float face 1f0)
+                                                       :direction (if (and (eq tool :place)
+                                                                               (not (eq shape :select)))
+                                                                          normal
+                                                                          (- normal))
+                                                       :x x :y y :z z)))
+                    (if (eq shape :select)
+                        (doc-deselect doc)
+                        (begin-edit doc (stroke-label tool shape)))
+                    (stroke-visit stroke x y z)
+                    (draw-stroke-shape doc stroke part x y z)
+                    stroke)))))))))
+
+(defun draw-stroke-shape (doc stroke part x y z)
+  "Voxel : applique l'outil à (X Y Z). Forme : refait l'aperçu du départ à
+(X Y Z), épaissi le long de l'axe du trait."
+  (let ((tool (stroke-tool stroke)))
+    (if (eq (stroke-shape stroke) :voxel)
+        (apply-tool doc tool part x y z)
+        (let ((extra (* (stroke-thickness stroke) (stroke-direction stroke)))
+              (select (eq (stroke-shape stroke) :select)))
+          (unless select (doc-revert-edit doc))
+          (multiple-value-bind (ex ey ez)
+              (case (stroke-axis stroke)
+                (0 (values (+ x extra) y z))
+                (1 (values x (+ y extra) z))
+                (t (values x y (+ z extra))))
+            (if select
+                (setf (doc-selection doc)
+                      (clamp-box part (stroke-start-x stroke) (stroke-start-y stroke)
+                                 (stroke-start-z stroke) ex ey ez))
+                (edit-shape doc part (stroke-shape stroke) tool (doc-color doc)
+                            (stroke-start-x stroke) (stroke-start-y stroke) (stroke-start-z stroke)
+                            ex ey ez :hollow (doc-hollow-p doc))))))))
+
+(defun stroke-thicken (doc stroke steps)
+  "Molette pendant une forme : épaisseur + STEPS (au moins 0), aperçu refait."
+  (unless (eq (stroke-shape stroke) :voxel)
+    (setf (stroke-thickness stroke) (max 0 (+ (stroke-thickness stroke) steps)))
+    (when (/= (stroke-thickness stroke) (stroke-last-thickness stroke))
+      (setf (stroke-last-thickness stroke) (stroke-thickness stroke))
+      (draw-stroke-shape doc stroke (doc-part doc)
+                         (stroke-last-x stroke) (stroke-last-y stroke) (stroke-last-z stroke)))))
 
 (defun continue-stroke (doc stroke pick part-matrix ox oy oz dx dy dz)
   "Prolonge STROKE sous le rayon de la souris (repère du modèle)."
   (let ((part (doc-part doc))
         (tool (stroke-tool stroke)))
-    (if (eq tool :place)
+    (if (or (eq tool :place) (not (eq (stroke-shape stroke) :voxel)))
+        ;; Poser, et toutes les formes : sur le plan de la face de départ.
         (multiple-value-bind (x y z) (plane-cell pick part-matrix ox oy oz dx dy dz
                                                  (stroke-axis stroke) (stroke-plane stroke)
                                                  (stroke-coordinate stroke))
           (when (and x (stroke-visit stroke x y z))
-            (apply-tool doc tool part x y z)))
+            (draw-stroke-shape doc stroke part x y z)))
         (when (eq :voxel (pick-ray pick part part-matrix ox oy oz dx dy dz))
           (let ((x (pick-x pick)) (y (pick-y pick)) (z (pick-z pick)))
             (when (and (or (eq tool :paint)
@@ -83,7 +162,9 @@ ou NIL s'il n'y a rien à faire."
               (apply-tool doc tool part x y z)))))))
 
 (defun end-stroke (doc)
-  (end-edit doc))
+  "Ferme l'entrée du trait (une sélection n'en ouvre pas)."
+  (when (and (doc-edit doc) (not (doc-floating doc)))
+    (end-edit doc)))
 
 (defun pick-color (doc pick)
   "Pipette : la couleur du voxel visé devient la couleur active. Renvoie

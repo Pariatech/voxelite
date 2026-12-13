@@ -18,7 +18,19 @@
    (modified :initform nil :accessor doc-modified-p)
    (active-part :initform 0 :accessor doc-active-part :type fixnum)
    (color :initform 120 :accessor doc-color :type (integer 1 255))
-   (tool :initform :place :accessor doc-tool :type (member :place :erase :paint))
+   (tool :initform :place :accessor doc-tool :type (member :place :erase :paint)
+         :documentation "L'action de la souris.")
+   (shape :initform :voxel :accessor doc-shape :type (member :voxel :line :box :sphere :fill :select)
+          :documentation "La forme de la souris : un voxel (trait), ligne, boîte, sphère,
+remplissage, ou sélection d'une boîte.")
+   (hollow :initform nil :accessor doc-hollow-p :documentation "Boîtes et sphères creuses.")
+   (symmetry :initform '() :accessor doc-symmetry
+             :documentation "Axes de symétrie actifs : liste de 0 (X), 1 (Y), 2 (Z).")
+   (selection :initform nil :accessor doc-selection
+              :documentation "Boîte sélectionnée dans la pièce active : (x0 y0 z0 x1 y1 z1),
+bornes comprises, x0 <= x1…, ou NIL.")
+   (floating :initform nil :accessor doc-floating
+             :documentation "Sélection flottante (FLOATING) en cours de déplacement, ou NIL.")
    (history :initform (make-history) :reader doc-history)
    (edit :initform nil :accessor doc-edit
          :documentation "Entrée en cours (WITH-EDIT ou un glisser), ou NIL."))
@@ -47,8 +59,31 @@ Erreur si elle n'existe pas."
 
 ;;; Entrées d'historique
 
+(defclass floating ()
+  ((voxels :initarg :voxels :accessor floating-voxels
+           :documentation "Les voxels soulevés, (UNSIGNED-BYTE 8), indice X + W·(Z + D·Y).")
+   (width :initarg :width :accessor floating-width)
+   (height :initarg :height :accessor floating-height)
+   (depth :initarg :depth :accessor floating-depth)
+   (x :initarg :x :accessor floating-x)
+   (y :initarg :y :accessor floating-y)
+   (z :initarg :z :accessor floating-z)
+   (source :initarg :source :initform nil :reader floating-source
+           :documentation "Boîte d'où les voxels ont été soulevés (vidée), ou NIL (collage)."))
+  (:documentation "Une sélection qui flotte : ses voxels sont posés à chaque
+déplacement dans l'entrée en cours, défaite puis refaite (DOC-REVERT-EDIT),
+jusqu'à DOC-COMMIT-FLOATING."))
+
+(defun doc-commit-floating (doc)
+  "Pose la sélection flottante : son entrée d'historique se ferme."
+  (when (doc-floating doc)
+    (setf (doc-floating doc) nil)
+    (end-edit doc)))
+
 (defun begin-edit (doc label)
-  "Ouvre une entrée d'historique (une seule à la fois)."
+  "Ouvre une entrée d'historique (une seule à la fois) ; pose d'abord la
+sélection flottante s'il y en a une."
+  (doc-commit-floating doc)
   (when (doc-edit doc)
     (error "Une modification est déjà en cours (~a)." (edit-label (doc-edit doc))))
   (setf (doc-edit doc) (make-instance 'edit :label label)))
@@ -72,6 +107,10 @@ a déjà changé reste annulable)."
        (begin-edit ,d ,label)
        (unwind-protect (progn ,@body)
          (end-edit ,d)))))
+
+(defun doc-edit-change-count (doc)
+  "Changements notés jusqu'ici dans l'entrée en cours."
+  (edit-change-count (or (doc-edit doc) (error "Pas d'entrée en cours."))))
 
 (defun doc-set-voxel (doc part x y z index)
   "Donne la couleur INDEX (0 : vide) au voxel (X Y Z) de PART, dans l'entrée en
@@ -98,14 +137,31 @@ cours. Hors de la pièce : rien. Renvoie vrai si le voxel a changé."
       t)))
 
 (defun doc-undo (doc)
+  (doc-commit-floating doc)
   (let ((label (history-step (doc-history doc) (doc-model doc) :undo)))
     (when label (setf (doc-modified-p doc) t))
     label))
 
 (defun doc-redo (doc)
+  (doc-commit-floating doc)
   (let ((label (history-step (doc-history doc) (doc-model doc) :redo)))
     (when label (setf (doc-modified-p doc) t))
     label))
+
+(defun doc-revert-edit (doc)
+  "Défait ce que l'entrée en cours a changé et la vide (elle reste ouverte) :
+pour refaire l'aperçu d'une forme pendant un glisser."
+  (let ((edit (or (doc-edit doc) (error "Pas d'entrée en cours."))))
+    (edit-apply edit (doc-model doc) :undo)
+    (setf (edit-changes edit) '()
+          (edit-palette-changes edit) '())))
+
+(defun doc-toggle-symmetry (doc axis)
+  "Active ou coupe la symétrie sur AXIS (0, 1, 2)."
+  (setf (doc-symmetry doc)
+        (if (member axis (doc-symmetry doc))
+            (remove axis (doc-symmetry doc))
+            (sort (cons axis (copy-list (doc-symmetry doc))) #'<))))
 
 ;;; Fichiers
 
@@ -122,6 +178,7 @@ ajoutée au besoin."
 (defun doc-save (doc &optional path)
   "Enregistre le modèle dans PATH (le fichier du document par défaut, sinon
 models/sans-titre.vxl). Renvoie le chemin."
+  (doc-commit-floating doc)
   (let ((target (resolve-model-path (or path (doc-path doc) "sans-titre"))))
     (ensure-directories-exist target)
     ;; Écrit à côté puis remplace : un fichier coupé ne remplace pas le bon.

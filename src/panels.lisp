@@ -6,8 +6,17 @@
 
 (defparameter *panel-width* 248)
 (defparameter *panel-padding* 12)
-(defparameter *panel-tools* '(:place :erase :paint))
-(defparameter *tool-keys* '(:place "B" :erase "E" :paint "P"))
+;; Rangées de boutons du panneau : chaque élément est (:tool action),
+;; (:shape forme), (:hollow), (:symmetry axe), (:rotate axe), (:flip axe) ou
+;; (:label texte).
+(defparameter *panel-rows*
+  '(((:tool :place) (:tool :erase) (:tool :paint))
+    ((:shape :voxel) (:shape :line) (:shape :box))
+    ((:shape :sphere) (:shape :fill) (:hollow))
+    ((:label "Symétrie") (:symmetry 0) (:symmetry 1) (:symmetry 2))
+    ((:shape :select))
+    ((:label "Tourner") (:rotate 0) (:rotate 1) (:rotate 2))
+    ((:label "Retourner") (:flip 0) (:flip 1) (:flip 2))))
 
 (defun panel-x () (- *window-width* *panel-width*))
 
@@ -16,35 +25,82 @@
 
 (defun panel-layout ()
   "Positions du panneau, en points : valeurs multiples
-x y-titre y-outils hauteur-bouton y-palette côté-case y-infos taille-texte."
+x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
   (let* ((x (+ (panel-x) *panel-padding*))
          (size (max 12 (text-size 30)))
          (button (+ size 12))
          (y-title *panel-padding*)
          (y-tools (+ y-title size 14))
-         (y-palette (+ y-tools (* 3 (+ button 4)) 26))
+         (y-palette (+ y-tools (* (length *panel-rows*) (+ button 4)) 26))
          (swatch (panel-swatch-size))
          (y-info (+ y-palette (* 16 swatch) 14)))
     (values x y-title y-tools button y-palette swatch y-info size)))
+
+(defun panel-item-weight (item)
+  "Part de la largeur d'une rangée : un libellé prend deux fois plus qu'un bouton."
+  (if (eq (first item) :label) 4 2))
+
+(defmacro do-panel-buttons ((item bx by bw bh) &body body)
+  "BODY pour chaque élément des rangées du panneau, avec sa case (BX BY BW BH)."
+  (let ((x (gensym)) (y (gensym)) (row (gensym)) (width (gensym)) (total (gensym)) (before (gensym)) (previous (gensym)))
+    `(multiple-value-bind (,x y-title ,y ,bh) (panel-layout)
+       (declare (ignore y-title))
+       (let ((,width (+ 4 (- *panel-width* (* 2 *panel-padding*)))))
+         (loop for ,row in *panel-rows*
+               for ,by from ,y by (+ ,bh 4)
+               for ,total = (loop for i in ,row sum (panel-item-weight i))
+               do (loop for ,item in ,row
+                        for ,before = 0 then (+ ,before (panel-item-weight ,previous))
+                        for ,previous = ,item
+                        for ,bx = (+ ,x (floor (* ,before ,width) ,total))
+                        for ,bw = (- (floor (* (+ ,before (panel-item-weight ,item)) ,width) ,total)
+                                     (floor (* ,before ,width) ,total) 4)
+                        do (progn ,@body)))))))
+
+(defun panel-item-label (doc item)
+  (declare (ignore doc))
+  (ecase (first item)
+    (:tool (tool-label (second item)))
+    (:shape (shape-label (second item)))
+    (:hollow "Creux")
+    ((:symmetry :rotate :flip) (case (second item) (0 "X") (1 "Y") (t "Z")))
+    (:label (second item))))
+
+(defun panel-item-active-p (doc item)
+  (ecase (first item)
+    (:tool (eq (doc-tool doc) (second item)))
+    (:shape (eq (doc-shape doc) (second item)))
+    (:hollow (doc-hollow-p doc))
+    (:symmetry (member (second item) (doc-symmetry doc)))
+    ((:rotate :flip :label) nil)))
+
+(defun panel-item-click (doc item)
+  (ecase (first item)
+    (:tool (setf (doc-tool doc) (second item)))
+    (:shape (setf (doc-shape doc) (second item)))
+    (:hollow (setf (doc-hollow-p doc) (not (doc-hollow-p doc))))
+    (:symmetry (doc-toggle-symmetry doc (second item)))
+    (:rotate (doc-rotate-selection doc (second item)))
+    (:flip (doc-flip-selection doc (second item)))
+    (:label nil)))
 
 (defun mouse-over-panel-p ()
   (>= (mouse-x) (panel-x)))
 
 (defun panel-click (doc mx my)
-  "Clic gauche en (MX MY) sur le panneau : choisit un outil ou une couleur.
-Renvoie vrai si le clic a servi."
-  (multiple-value-bind (x y-title y-tools button y-palette swatch) (panel-layout)
-    (declare (ignore y-title))
-    (let ((width (- *panel-width* (* 2 *panel-padding*))))
-      (or (loop for tool in *panel-tools*
-                for y from y-tools by (+ button 4)
-                when (point-in-rect-p mx my x y width button)
-                  do (setf (doc-tool doc) tool) (return t))
-          (when (point-in-rect-p mx my x y-palette (* 16 swatch) (* 16 swatch))
-            (let ((index (+ (floor (- mx x) swatch) (* 16 (floor (- my y-palette) swatch)))))
-              (when (<= 1 index 255)
-                (setf (doc-color doc) index)
-                t)))))))
+  "Clic gauche en (MX MY) sur le panneau : bouton ou couleur. Renvoie vrai si
+le clic a servi."
+  (or (do-panel-buttons (item bx by bw bh)
+        (when (and (point-in-rect-p mx my bx by bw bh) (not (eq (first item) :label)))
+          (panel-item-click doc item)
+          (return-from panel-click t)))
+      (multiple-value-bind (x y-title y-tools button y-palette swatch) (panel-layout)
+        (declare (ignore y-title y-tools button))
+        (when (point-in-rect-p mx my x y-palette (* 16 swatch) (* 16 swatch))
+          (let ((index (+ (floor (- mx x) swatch) (* 16 (floor (- my y-palette) swatch)))))
+            (when (<= 1 index 255)
+              (setf (doc-color doc) index)
+              t))))))
 
 (defclass panel-buffers ()
   ((a :initform (make-text-buffer) :reader buffer-a)
@@ -59,20 +115,19 @@ Renvoie vrai si le clic a servi."
          (buffers (scene-buffers scene))
          (pick (scene-pick scene)))
     (multiple-value-bind (x y-title y-tools button y-palette swatch y-info size) (panel-layout)
-      (let ((width (- *panel-width* (* 2 *panel-padding*)))
-            (mx (mouse-x)) (my (mouse-y)))
+      (declare (ignore y-tools button))
+      (let ((mx (mouse-x)) (my (mouse-y)))
         (draw-rectangle (panel-x) 0 *panel-width* *window-height* '(30 32 38))
         ;; Fichier.
         (let ((w (draw-label (doc-title doc) x y-title size :white)))
           (when (doc-modified-p doc)
             (draw-text " *" (+ x w) y-title size :orange)))
-        ;; Outils.
-        (loop for tool in *panel-tools*
-              for y from y-tools by (+ button 4)
-              do (draw-button (tool-label tool) x y width button (eq tool (doc-tool doc))
-                              (point-in-rect-p mx my x y width button) size)
-                 (draw-text (getf *tool-keys* tool) (- (+ x width) 8 (measure-text "M" size))
-                            (+ y (floor (- button size) 2)) size :gray))
+        ;; Boutons.
+        (do-panel-buttons (item bx by bw bh)
+          (if (eq (first item) :label)
+              (draw-text (second item) bx (+ by (floor (- bh size) 2)) size :lightgray)
+              (draw-button (panel-item-label doc item) bx by bw bh (panel-item-active-p doc item)
+                           (point-in-rect-p mx my bx by bw bh) size)))
         ;; Palette : 16 × 16, l'index 0 (vide) en damier.
         (draw-text "Palette   [ ]" x (- y-palette size 6) size :lightgray)
         (dotimes (row 16)
@@ -130,6 +185,19 @@ Renvoie vrai si le clic a servi."
                                   tx y size :white))
             (incf tx (draw-label "   Rétablir " tx y size :lightgray))
             (draw-number (length (history-redo (doc-history doc))) (buffer-b buffers) tx y size :white)
+            ;; Sélection.
+            (let ((box (doc-selection doc)))
+              (when box
+                (incf y line)
+                (setf tx (+ x (draw-label "Sélection " x y size :lightgray)))
+                (destructuring-bind (x0 y0 z0 x1 y1 z1) box
+                  (incf tx (draw-number (- x1 x0 -1) (buffer-a buffers) tx y size :white))
+                  (incf tx (draw-label "×" tx y size :white))
+                  (incf tx (draw-number (- y1 y0 -1) (buffer-b buffers) tx y size :white))
+                  (incf tx (draw-label "×" tx y size :white))
+                  (incf tx (draw-number (- z1 z0 -1) (buffer-c buffers) tx y size :white)))
+                (when (doc-floating doc)
+                  (draw-text "  flottante" tx y size :skyblue))))
             ;; Message.
             (when (scene-message scene)
               (incf y (+ line 4))

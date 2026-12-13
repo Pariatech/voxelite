@@ -90,7 +90,7 @@ voxelite/
 - **Traits :** un glisser est une entrée d'historique. Poser continue sur le plan de la face visée au départ (pas d'empilement vers la caméra) ; effacer reste dans la couche du premier voxel ; peindre suit la souris.
 - **Modes de clic :** poser (sur la face visée), enlever, peindre ; Alt = pipette. Clic gauche : action ; clic droit : orbite ; bouton du milieu ou Maj + clic droit : déplacement de la vue ; molette : zoom ; F : cadrer la pièce ; Tab : orbite ↔ vol libre.
 - **Formes :** boîte et ligne par glisser (début → fin sur le plan de la face visée, hauteur ajustable à la molette), sphère/ellipsoïde dans une boîte, remplissage 3D connexe (même couleur) ou limité à une face.
-- **Symétrie :** axes X, Y et Z activables, autour du centre de la pièce ou d'un plan réglable ; appliquée dans `edit.lisp`, donc à tous les outils et aux outils MCP.
+- **Symétrie :** axes X, Y et Z activables, autour du centre de la pièce (un plan réglable viendra si besoin) ; appliquée dans `edit.lisp`, donc à tous les outils et aux outils MCP (pas à la sélection).
 - **Sélection :** boîte de voxels ; flèches pour déplacer (Maj : ×8), Ctrl+C/X/V, rotation de 90° par axe, retournement ; la sélection flotte jusqu'à validation.
 - **Historique :** une entrée par commande, illimitée en nombre mais plafonnée en octets (par défaut 256 Mo, les plus anciennes sont jetées). Ctrl+Z, Ctrl+Maj+Z.
 - **Pièces :** créer, renommer, supprimer, changer de parent, redimensionner (ancrage réglable), régler le pivot (gizmo), cacher, isoler.
@@ -127,6 +127,7 @@ Lecture par `read` sous `with-standard-io-syntax`, `*read-eval*` à `nil`, packa
 | `voxel_set` | Liste de voxels `(x y z index)` dans une pièce. |
 | `voxel_shape` | Boîte, ligne, sphère, remplissage, avec l'index et la symétrie courante. |
 | `voxel_palette` | Lire ou fixer des couleurs. |
+| `voxel_select` | Sélection, déplacer, tourner, retourner, copier, couper, coller. |
 | `voxel_part` | Créer, régler (parent, pivot, décalage), redimensionner une pièce. |
 | `voxel_keyframe` | Poser une image clé. |
 | `voxel_file` | Nouveau, ouvrir, enregistrer, exporter. |
@@ -139,7 +140,7 @@ Chaque outil passe par `call-in-main-thread` et par les commandes du §2.4 : une
 0. ✅ **Projet** : `voxelite.asd`, scripts (port 7781), `.mcp.json`, scène vide qui tourne, tests qui passent. Quaternions, `builder-quad-colors`, `camera-orbit`, shader propre dans game-kit.
 1. ✅ **Voir un modèle** : `voxel-model` (données, maillage par chunks avec AO, dessin), une pièce d'exemple codée en dur, caméra en orbite et vol libre, grille au sol.
 2. ✅ **Éditer** : visée, poser / enlever / peindre / pipette, palette à l'écran (premiers widgets), annuler/rétablir, lecture/écriture `.vxl`. Outils `voxel_info`, `voxel_slice`, `voxel_set`, `voxel_file`, `voxel_undo`.
-3. **Outils complets** : formes, remplissage, symétrie, sélection et presse-papiers ; `voxel_shape`, `voxel_palette`. → *premier jalon utilisable.*
+3. ✅ **Outils complets** : formes, remplissage, symétrie, sélection et presse-papiers ; `voxel_shape`, `voxel_palette`, `voxel_select`. → *premier jalon utilisable.*
 4. **Pièces** : arbre de pièces, pivots, gizmo, panneau ; `voxel_part`.
 5. **Export OBJ puis glTF** (pose de repos).
 6. **Animation** : clips, timeline, images clés, lecture ; export glTF des animations ; `voxel_keyframe`.

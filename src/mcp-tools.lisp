@@ -37,12 +37,20 @@
       (error "Couleur ~s : attendu #RRGGBB." text))
     (logior #xff000000 (parse-integer hex :radix 16))))
 
+(defun selection-info (doc)
+  (let ((box (doc-selection doc)))
+    (and box (ht "from" (subseq box 0 3) "to" (subseq box 3)
+                 "floating" (json-value (doc-floating doc))))))
+
 (defun document-info (doc)
   (let ((model (doc-model doc)))
     (ht "file" (or (doc-path doc) nil)
         "modified" (json-value (doc-modified-p doc))
         "tool" (string-downcase (doc-tool doc))
         "color" (doc-color doc)
+        "shape" (string-downcase (doc-shape doc))
+        "hollow" (json-value (doc-hollow-p doc))
+        "symmetry" (format nil "~{~a~}" (mapcar (lambda (a) (char "xyz" a)) (doc-symmetry doc)))
         "color_hex" (argb-hex (aref (voxel-model-palette model) (doc-color doc)))
         "active_part" (doc-active-part doc)
         "parts" (loop for part across (voxel-model-parts model)
@@ -67,6 +75,9 @@
                                          do (setf (gethash (princ-to-string index) used)
                                                   (argb-hex (aref palette index)))))
                         used)
+        "selection" (selection-info doc)
+        "clipboard" (and *clipboard* (list (floating-width *clipboard*) (floating-height *clipboard*)
+                                           (floating-depth *clipboard*)))
         "undo" (length (history-undo (doc-history doc)))
         "redo" (length (history-redo (doc-history doc))))))
 
@@ -178,10 +189,154 @@ un modèle modifié sans force."
     "Annule ou rétablit des entrées de l'historique, partagé avec l'utilisateur.
 Renvoie leurs libellés."
   (in-editor (scene doc)
-    (when (doc-edit doc) (error "Une modification est en cours (trait à la souris)."))
+    (when (and (doc-edit doc) (not (doc-floating doc)))
+      (error "Une modification est en cours (trait à la souris)."))
     (let ((labels (loop repeat (max 1 (or count 1))
                         for label = (if (equal action "redo") (doc-redo doc) (doc-undo doc))
                         while label collect label)))
       (if labels
           (format nil "~:[Annulé~;Rétabli~] : ~{~a~^, ~}." (equal action "redo") labels)
           (format nil "Rien à ~:[annuler~;rétablir~]." (equal action "redo"))))))
+
+(defun parse-point (value name)
+  (unless (and (listp value) (= 3 (length value)) (every #'integerp value))
+    (error "~a ~s : attendu [x, y, z] entiers." name value))
+  value)
+
+(defun parse-axes (text)
+  "\"xz\" → (0 2)."
+  (sort (remove-duplicates
+         (loop for c across (string-downcase text)
+               collect (or (position c "xyz")
+                           (error "Symétrie ~s : lettres x, y, z seulement." text))))
+        #'<))
+
+(define-mcp-tool "voxel_shape"
+    ((shape "shape" "string" "Forme." :required t :enum ("voxel" "line" "box" "sphere" "fill"))
+     (from "from" "array" "[x, y, z] : premier coin, début de la ligne, ou départ du remplissage." :required t)
+     (to "to" "array" "[x, y, z] : coin opposé (bornes comprises) ou fin de la ligne. Pas pour voxel et fill.")
+     (index "index" "integer" "Index de palette (1 à 255). Par défaut, la couleur active.")
+     (action "action" "string" "set (par défaut) : écrire partout ; place : seulement les cases vides ; erase : vider ; paint : recolorer les cases pleines."
+             :enum ("set" "place" "erase" "paint"))
+     (hollow "hollow" "boolean" "Boîte ou sphère creuse (seulement la coquille).")
+     (plane "plane" "string" "Pour fill : rester dans la couche perpendiculaire à cet axe (sinon en 3D)."
+            :enum ("x" "y" "z"))
+     (symmetry "symmetry" "string" "Axes de symétrie, par exemple \"x\" ou \"xz\" ; \"\" pour aucun. Par défaut, ceux du document (voxel_info).")
+     (part "part" "string" "Pièce : nom ou index. Par défaut, la pièce active.")
+     (label "label" "string" "Libellé dans l'historique."))
+    "Dessine une forme dans une pièce, en une entrée d'historique : voxel, ligne
+(de from à to), boîte ou sphère (ellipsoïde inscrit dans la boîte from–to),
+remplissage (cases connexes, par les faces, de même valeur que from). La
+symétrie miroite autour du centre de la pièce (x → w-1-x). Renvoie le nombre
+de voxels changés."
+  (in-editor (scene doc)
+    (let* ((target (doc-part doc (part-designator part)))
+           (shape (intern (string-upcase shape) :keyword))
+           (action (if action (intern (string-upcase action) :keyword) :set))
+           (index (if (eq action :erase) 0 (or index (doc-color doc))))
+           (from (parse-point from "from"))
+           (to (if (member shape '(:line :box :sphere))
+                   (parse-point (or to (error "Il faut to pour ~(~a~)." shape)) "to")
+                   from))
+           (symmetry (if symmetry (parse-axes symmetry) (doc-symmetry doc))))
+      (unless (<= 0 index 255) (error "Index ~d hors de 0 à 255." index))
+      (when (and (zerop index) (member action '(:place :paint)))
+        (error "Index 0 : utiliser action erase."))
+      (let ((changed
+              (let ((saved (doc-symmetry doc)))
+                (setf (doc-symmetry doc) symmetry)
+                (unwind-protect
+                     (with-edit (doc (or label (format nil "Claude : ~(~a~)" (shape-label shape))))
+                       (edit-shape doc target shape action index
+                                   (first from) (second from) (third from)
+                                   (first to) (second to) (third to)
+                                   :hollow hollow
+                                   :axis (and plane (position (char plane 0) "xyz")))
+                       (doc-edit-change-count doc))
+                  (setf (doc-symmetry doc) saved)))))
+        (format nil "~d voxel~:p changé~:p dans ~s." changed (voxel-part-name target))))))
+
+(define-mcp-tool "voxel_palette"
+    ((colors "colors" "array" "Pour changer des couleurs : liste de [index, \"#RRGGBB\"] (index 1 à 255), en une entrée d'historique.")
+     (from "from" "integer" "Pour lire : premier index (1 par défaut).")
+     (to "to" "integer" "Pour lire : dernier index (255 par défaut).")
+     (active "active" "integer" "Index qui devient la couleur active (outils de la souris)."))
+    "Lit ou change la palette du modèle (256 couleurs, l'index 0 est le vide).
+Sans colors : renvoie les couleurs de from à to, une par ligne (index #RRGGBB),
+celles utilisées par le modèle marquées d'un *."
+  (in-editor (scene doc)
+    (let* ((model (doc-model doc))
+           (palette (voxel-model-palette model)))
+      (when active
+        (unless (<= 1 active 255) (error "Couleur active ~d hors de 1 à 255." active))
+        (setf (doc-color doc) active))
+      (if colors
+          (progn
+            (dolist (c colors)
+              (unless (and (listp c) (= 2 (length c)) (integerp (first c)) (<= 1 (first c) 255)
+                           (stringp (second c)))
+                (error "Couleur ~s : attendu [index, \"#RRGGBB\"] avec index de 1 à 255." c))
+              (parse-hex-color (second c)))
+            (let ((changed (with-edit (doc "Claude : palette")
+                             (dolist (c colors)
+                               (doc-set-color doc (first c) (parse-hex-color (second c))))
+                             (doc-edit-change-count doc))))
+              (format nil "~d couleur~:p changée~:p." changed)))
+          (let ((used (make-array 256 :element-type 'bit :initial-element 0)))
+            (loop for p across (voxel-model-parts model)
+                  do (loop for i across (voxel-part-voxels p) do (setf (sbit used i) 1)))
+            (with-output-to-string (s)
+              (loop for i from (max 1 (or from 1)) to (min 255 (or to 255))
+                    do (format s "~d ~a~:[~; *~]~%" i (argb-hex (aref palette i))
+                               (= 1 (sbit used i))))))))))
+
+(define-mcp-tool "voxel_select"
+    ((action "action" "string" "select : la boîte from–to ; all : toute la pièce ; none : désélectionner ; move : déplacer de delta ; rotate : quarts de tour (turns) autour de axis ; flip : retourner le long de axis ; copy, cut, delete ; paste : coller, coin bas en at ; commit : poser la sélection flottante."
+             :required t
+             :enum ("select" "all" "none" "move" "rotate" "flip" "copy" "cut" "delete" "paste" "commit"))
+     (from "from" "array" "Pour select : [x, y, z], premier coin.")
+     (to "to" "array" "Pour select : [x, y, z], coin opposé (bornes comprises).")
+     (delta "delta" "array" "Pour move : [dx, dy, dz].")
+     (axis "axis" "string" "Pour rotate et flip." :enum ("x" "y" "z"))
+     (turns "turns" "integer" "Pour rotate : quarts de tour, sens direct (1 par défaut ; -1 l'autre sens).")
+     (at "at" "array" "Pour paste : [x, y, z] du coin bas (par défaut le coin de la sélection, sinon 0 0 0)."))
+    "Sélection de la pièce active et presse-papiers, comme à la souris. move,
+rotate, flip et paste font flotter la sélection : elle traverse les autres
+voxels sans les abîmer jusqu'à commit (ou une autre modification) ; le tout
+fait une entrée d'historique. Les cases vides de la sélection ne recouvrent
+rien. Renvoie la sélection en JSON."
+  (in-editor (scene doc)
+    (when (and (doc-edit doc) (not (doc-floating doc)))
+      (error "Une modification est en cours (trait à la souris)."))
+    (flet ((need (value name) (or value (error "Il faut ~a pour ~a." name action)))
+           (axis-index () (position (char (or axis (error "Il faut axis.")) 0) "xyz"))
+           (need-selection (ok) (unless ok (error "Rien de sélectionné."))))
+      (cond ((string= action "select")
+             (destructuring-bind (x0 y0 z0) (parse-point (need from "from") "from")
+               (destructuring-bind (x1 y1 z1) (parse-point (need to "to") "to")
+                 (unless (doc-select doc x0 y0 z0 x1 y1 z1)
+                   (error "La boîte est hors de la pièce.")))))
+            ((string= action "all") (doc-select-all doc))
+            ((string= action "none") (doc-deselect doc))
+            ((string= action "move")
+             (destructuring-bind (dx dy dz) (parse-point (need delta "delta") "delta")
+               (need-selection (doc-move-selection doc dx dy dz))))
+            ((string= action "rotate") (need-selection (doc-rotate-selection doc (axis-index) (or turns 1))))
+            ((string= action "flip") (need-selection (doc-flip-selection doc (axis-index))))
+            ((string= action "copy") (need-selection (doc-copy doc)))
+            ((string= action "cut") (need-selection (doc-cut doc)))
+            ((string= action "delete") (need-selection (doc-delete-selection doc)))
+            ((string= action "paste")
+             (let ((box (doc-selection doc)))
+               (destructuring-bind (x y z) (if at (parse-point at "at")
+                                               (if box (subseq box 0 3) (list 0 0 0)))
+                 (unless (doc-paste doc x y z) (error "Presse-papiers vide.")))))
+            ((string= action "commit") (doc-commit-floating doc))
+            (t (error "Action inconnue : ~a." action)))
+      (with-output-to-string (s)
+        (yason:encode (ht "selection" (selection-info doc)
+                          "clipboard" (and *clipboard* (list (floating-width *clipboard*)
+                                                             (floating-height *clipboard*)
+                                                             (floating-depth *clipboard*)))
+                          "undo" (length (history-undo (doc-history doc))))
+                      s)))))

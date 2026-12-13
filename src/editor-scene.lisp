@@ -11,7 +11,14 @@
 ;;; pour regarder, WASD/ZQSD, E monter, Q/A descendre, Maj vite), Tab ou Échap
 ;;; pour revenir.
 ;;; Édition : clic gauche (glisser : un trait) avec l'outil actif ; B poser,
-;;; E effacer, P peindre ; Alt + clic ou I : pipette ; [ et ] : couleur
+;;; E effacer, P peindre ; 1 à 5 : voxel, ligne, boîte, sphère, remplissage ;
+;;; H : formes creuses ; X, Y, Z : symétrie ; molette pendant une forme :
+;;; épaisseur ; 6 : sélection (glisser une boîte) ; Ctrl/Cmd + A (ou + Q) :
+;;; tout, + C copier, + X couper, + V coller (sous la souris), + D ou Échap :
+;;; désélectionner ; flèches : déplacer (selon la vue ; Page haut/bas : Y ;
+;;; Maj : × 8) ; R : tourner autour de Y (Maj : l'autre sens) ; Suppr ou
+;;; Retour arrière : effacer ; Entrée : poser la sélection flottante ;
+;;; Alt + clic ou I : pipette ; [ et ] : couleur
 ;;; précédente, suivante ; Ctrl/Cmd + Z : annuler ; Ctrl/Cmd + Maj + Z ou
 ;;; Ctrl/Cmd + Y : rétablir ; Ctrl/Cmd + S : enregistrer. Les touches sont
 ;;; physiques (disposition QWERTY) : Ctrl + W, à la place du Z en AZERTY,
@@ -39,6 +46,9 @@
    (cursor-builder :initform (make-mesh-builder 72) :reader scene-cursor-builder)
    (cursor-mesh :initform nil :accessor scene-cursor-mesh)
    (outline-mesh :initform nil :accessor scene-outline-mesh)
+   (selection-mesh :initform nil :accessor scene-selection-mesh)
+   (symmetry-meshes :initform (vector nil nil nil) :reader scene-symmetry-meshes
+                    :documentation "Un maillage dynamique par plan de symétrie.")
    (buffers :initform (make-instance 'panel-buffers) :reader scene-buffers)
    (message :initform nil :accessor scene-message)
    (message-time :initform 0f0 :accessor scene-message-time :type single-float)
@@ -89,6 +99,12 @@ GL) et refait les chunks sales du modèle."
     (setf (scene-cursor-mesh scene) (load-mesh (scene-cursor-builder scene) :dynamic t)))
   (unless (scene-outline-mesh scene)
     (setf (scene-outline-mesh scene) (load-mesh (scene-cursor-builder scene) :dynamic t)))
+  (unless (scene-selection-mesh scene)
+    (setf (scene-selection-mesh scene) (load-mesh (scene-cursor-builder scene) :dynamic t)))
+  (let ((meshes (scene-symmetry-meshes scene)))
+    (dotimes (i 3)
+      (unless (aref meshes i)
+        (setf (aref meshes i) (load-mesh (scene-cursor-builder scene) :dynamic t)))))
   (voxel-renderer-sync (scene-renderer scene) (scene-model scene))
   (voxel-pose-rest! (scene-pose scene) (scene-model scene)))
 
@@ -102,6 +118,14 @@ GL) et refait les chunks sales du modèle."
   (when (scene-outline-mesh scene)
     (unload-mesh (scene-outline-mesh scene))
     (setf (scene-outline-mesh scene) nil))
+  (when (scene-selection-mesh scene)
+    (unload-mesh (scene-selection-mesh scene))
+    (setf (scene-selection-mesh scene) nil))
+  (let ((meshes (scene-symmetry-meshes scene)))
+    (dotimes (i 3)
+      (when (aref meshes i)
+        (unload-mesh (aref meshes i))
+        (setf (aref meshes i) nil))))
   (unload-voxel-renderer (scene-renderer scene)))
 
 (defun reload-meshes (scene)
@@ -112,6 +136,7 @@ GL) et refait les chunks sales du modèle."
 
 (defun set-document (scene doc)
   "Remplace le document ouvert (le renderer suit les nouvelles pièces)."
+  (doc-commit-floating (scene-document scene))
   (when (doc-edit (scene-document scene)) (end-edit (scene-document scene)))
   (setf (scene-stroke scene) nil
         (scene-document scene) doc)
@@ -207,16 +232,83 @@ GL) et refait les chunks sales du modèle."
                    (say scene (if label "Annulé : ~a" "Rien à annuler.") label))))
               ((key-pressed-p :key-s)
                (handler-case (say scene "Enregistré : ~a" (file-namestring (doc-save doc)))
-                 (error (e) (say scene "Échec de l'enregistrement : ~a" e)))))
+                 (error (e) (say scene "Échec de l'enregistrement : ~a" e))))
+              ((scene-stroke scene))
+              ((or (key-pressed-p :key-a) (key-pressed-p :key-q))
+               (doc-select-all doc)
+               (setf (doc-shape doc) :select))
+              ((key-pressed-p :key-d) (doc-deselect doc))
+              ((key-pressed-p :key-c)
+               (let ((count (doc-copy doc)))
+                 (say scene (if count "Copié : ~d voxel~:p." "Rien de sélectionné.") count)))
+              ((key-pressed-p :key-x)
+               (let ((count (doc-cut doc)))
+                 (say scene (if count "Coupé : ~d voxel~:p." "Rien de sélectionné.") count)))
+              ((key-pressed-p :key-v) (paste-here scene)))
         (progn
           (when (key-pressed-p :key-b) (setf (doc-tool doc) :place))
           (when (key-pressed-p :key-e) (setf (doc-tool doc) :erase))
           (when (key-pressed-p :key-p) (setf (doc-tool doc) :paint))
+          (unless (scene-stroke scene)
+            (update-selection-keys scene)
+            (when (key-pressed-p :key-six) (setf (doc-shape doc) :select))
+            (when (key-pressed-p :key-one) (setf (doc-shape doc) :voxel))
+            (when (key-pressed-p :key-two) (setf (doc-shape doc) :line))
+            (when (key-pressed-p :key-three) (setf (doc-shape doc) :box))
+            (when (key-pressed-p :key-four) (setf (doc-shape doc) :sphere))
+            (when (key-pressed-p :key-five) (setf (doc-shape doc) :fill))
+            (when (key-pressed-p :key-h) (setf (doc-hollow-p doc) (not (doc-hollow-p doc))))
+            (when (key-pressed-p :key-x) (doc-toggle-symmetry doc 0))
+            (when (key-pressed-p :key-y) (doc-toggle-symmetry doc 1))
+            (when (key-pressed-p :key-z) (doc-toggle-symmetry doc 2)))
           (when (key-pressed-p :key-i) (pick-color doc (scene-pick scene)))
           (when (key-pressed-p :key-left-bracket :repeat t)
             (setf (doc-color doc) (1+ (mod (- (doc-color doc) 2) 255))))
           (when (key-pressed-p :key-right-bracket :repeat t)
             (setf (doc-color doc) (1+ (mod (doc-color doc) 255))))))))
+
+(defun paste-here (scene)
+  "Colle sous la souris (la case visée), sinon au coin de la sélection, sinon
+à l'origine de la pièce."
+  (let* ((doc (scene-document scene))
+         (pick (scene-pick scene))
+         (box (doc-selection doc)))
+    (multiple-value-bind (x y z)
+        (cond ((pick-kind pick) (start-cell :place :voxel pick))
+              (box (values (first box) (second box) (third box)))
+              (t (values 0 0 0)))
+      (if (doc-paste doc x y z)
+          (setf (doc-shape doc) :select)
+          (say scene "Presse-papiers vide.")))))
+
+(defun view-axes (view)
+  "Axes de la pièce les plus proches de l'avant et de la droite de la vue, sur
+le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
+  (multiple-value-bind (fx fy fz) (yaw-pitch-forward (camera-yaw (view-camera view)) 0f0)
+    (declare (ignore fy))
+    (if (> (abs fx) (abs fz))
+        (let ((s (if (plusp fx) 1 -1))) (values s 0 0 s))
+        (let ((s (if (plusp fz) 1 -1))) (values 0 s (- s) 0)))))
+
+(defun update-selection-keys (scene)
+  "Flèches, Page haut/bas, R, Suppr, Entrée, Échap, pour la sélection."
+  (let ((doc (scene-document scene)))
+    (when (doc-selection doc)
+      (let ((step (if (shift-down-p) 8 1)))
+        (multiple-value-bind (fx fz rx rz) (view-axes (scene-view scene))
+          (flet ((move (dx dy dz) (doc-move-selection doc (* step dx) (* step dy) (* step dz))))
+            (when (key-pressed-p :key-up :repeat t) (move fx 0 fz))
+            (when (key-pressed-p :key-down :repeat t) (move (- fx) 0 (- fz)))
+            (when (key-pressed-p :key-right :repeat t) (move rx 0 rz))
+            (when (key-pressed-p :key-left :repeat t) (move (- rx) 0 (- rz)))
+            (when (key-pressed-p :key-page-up :repeat t) (move 0 1 0))
+            (when (key-pressed-p :key-page-down :repeat t) (move 0 -1 0)))))
+      (when (key-pressed-p :key-r) (doc-rotate-selection doc 1 (if (shift-down-p) -1 1)))
+      (when (or (key-pressed-p :key-delete) (key-pressed-p :key-backspace))
+        (doc-delete-selection doc))
+      (when (or (key-pressed-p :key-enter) (key-pressed-p :key-kp-enter))
+        (doc-commit-floating doc))
+      (when (key-pressed-p :key-escape) (doc-deselect doc)))))
 
 (defun update-orbit (scene)
   (let ((view (scene-view scene)))
@@ -238,7 +330,11 @@ GL) et refait les chunks sales du modèle."
         (:orbit (view-orbit view dx dy))
         (:pan (view-pan view dx dy))))
     (let ((wheel (mouse-wheel-move)))
-      (unless (or (zerop wheel) (mouse-over-panel-p)) (view-zoom view wheel)))
+      (cond ((zerop wheel))
+            ;; Pendant une forme, la molette donne l'épaisseur.
+            ((and (scene-stroke scene) (not (eq (stroke-shape (scene-stroke scene)) :voxel)))
+             (stroke-thicken (scene-document scene) (scene-stroke scene) (if (plusp wheel) 1 -1)))
+            ((not (mouse-over-panel-p)) (view-zoom view wheel))))
     (voxel-pose-rest! (scene-pose scene) (scene-model scene))
     (update-pick scene)
     (update-editing scene)
@@ -272,6 +368,11 @@ GL) et refait les chunks sales du modèle."
 ;;; Dessin
 
 (defun cursor-color (doc)
+  (if (eq (doc-shape doc) :select)
+      (values 1f0 0.85f0 0.2f0)
+      (tool-cursor-color doc)))
+
+(defun tool-cursor-color (doc)
   (ecase (doc-tool doc)
     (:place (values 1f0 1f0 1f0))
     (:erase (values 1f0 0.3f0 0.25f0))
@@ -281,10 +382,8 @@ GL) et refait les chunks sales du modèle."
   (let ((pick (scene-pick scene))
         (doc (scene-document scene)))
     (when (and (pick-kind pick) (not (scene-dragging scene))
-               (or (eq (doc-tool doc) :place) (eq (pick-kind pick) :voxel)))
-      (multiple-value-bind (x y z) (if (eq (doc-tool doc) :place)
-                                       (pick-target pick)
-                                       (values (pick-x pick) (pick-y pick) (pick-z pick)))
+               (or (eq (doc-tool doc) :place) (eq (doc-shape doc) :select) (eq (pick-kind pick) :voxel)))
+      (multiple-value-bind (x y z) (start-cell (doc-tool doc) (doc-shape doc) pick)
        (when (voxel-part-in-bounds-p (doc-part doc) x y z)
         (multiple-value-bind (r g b) (cursor-color doc)
           (build-cursor (scene-cursor-builder scene) x y z r g b))
@@ -296,6 +395,41 @@ GL) et refait les chunks sales du modèle."
   (build-part-outline (scene-cursor-builder scene) (doc-part (scene-document scene)))
   (update-mesh (scene-outline-mesh scene) (scene-cursor-builder scene))
   (draw-mesh shader (scene-outline-mesh scene) (white-texture) (active-part-matrix scene)))
+
+(defun draw-selection (scene shader)
+  "La boîte sélectionnée : jaune, bleu ciel si elle flotte."
+  (let* ((doc (scene-document scene))
+         (box (doc-selection doc)))
+    (when box
+      (destructuring-bind (x0 y0 z0 x1 y1 z1) box
+        (let ((grow *cursor-grow*)
+              (floating (doc-floating doc)))
+          (build-box-edges (scene-cursor-builder scene)
+                           (- (float x0 1f0) grow) (- (float y0 1f0) grow) (- (float z0 1f0) grow)
+                           (+ (float x1 1f0) 1f0 grow) (+ (float y1 1f0) 1f0 grow)
+                           (+ (float z1 1f0) 1f0 grow)
+                           *outline-thickness*
+                           (if floating 0.4f0 1f0) (if floating 0.8f0 0.85f0) (if floating 1f0 0.2f0))))
+      (update-mesh (scene-selection-mesh scene) (scene-cursor-builder scene))
+      (draw-mesh shader (scene-selection-mesh scene) (white-texture) (active-part-matrix scene)))))
+
+(defun draw-symmetry (scene shader)
+  "Les plans de symétrie actifs, au milieu de la pièce active."
+  (let* ((doc (scene-document scene))
+         (part (doc-part doc))
+         (w (float (voxel-part-width part) 1f0))
+         (h (float (voxel-part-height part) 1f0))
+         (d (float (voxel-part-depth part) 1f0))
+         (builder (scene-cursor-builder scene)))
+    (dotimes (axis 3)
+      (when (member axis (doc-symmetry doc))
+        (case axis
+          (0 (build-box-edges builder (* 0.5f0 w) 0f0 0f0 (* 0.5f0 w) h d *outline-thickness* 0.95f0 0.4f0 0.4f0))
+          (1 (build-box-edges builder 0f0 (* 0.5f0 h) 0f0 w (* 0.5f0 h) d *outline-thickness* 0.4f0 0.95f0 0.4f0))
+          (t (build-box-edges builder 0f0 0f0 (* 0.5f0 d) w h (* 0.5f0 d) *outline-thickness* 0.4f0 0.55f0 1f0)))
+        (let ((mesh (aref (scene-symmetry-meshes scene) axis)))
+          (update-mesh mesh builder)
+          (draw-mesh shader mesh (white-texture) (active-part-matrix scene)))))))
 
 (defmethod scene-draw ((scene editor-scene))
   (ensure-meshes scene)
@@ -311,6 +445,8 @@ GL) et refait les chunks sales du modèle."
         (draw-mesh shader (scene-grid-mesh scene) (white-texture))
         (draw-voxel-model shader (scene-renderer scene) (scene-pose scene))
         (draw-outline scene shader)
+        (draw-symmetry scene shader)
+        (draw-selection scene shader)
         (draw-cursor scene shader)))
     (end-3d)
     (blit-render-target target 0 0 *window-width* *window-height*)
@@ -323,7 +459,7 @@ GL) et refait les chunks sales du modèle."
     (draw-text (if fly "Vol libre" "Orbite") 12 10 (text-size 24) :white)
     (draw-text (if fly
                    "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite"
-                   "Clic : outil   Alt+clic : pipette   Droit : tourner   Milieu : deplacer   Molette : zoom   F : cadrer   Tab : vol libre   Ctrl+Z/S")
+                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S")
                12 (- *window-height* size 10) size :lightgray)))
 
 (defmethod scene-exit ((scene editor-scene))
@@ -340,6 +476,9 @@ GL) et refait les chunks sales du modèle."
         "modified" (json-value (doc-modified-p doc))
         "tool" (string-downcase (doc-tool doc))
         "color" (doc-color doc)
+        "shape" (string-downcase (doc-shape doc))
+        "hollow" (json-value (doc-hollow-p doc))
+        "symmetry" (mapcar (lambda (a) (string (char "xyz" a))) (doc-symmetry doc))
         "active_part" (voxel-part-name (doc-part doc))
         "pick" (if (pick-kind pick)
                    (ht "kind" (string-downcase (pick-kind pick))
