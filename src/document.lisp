@@ -23,6 +23,8 @@
    (shape :initform :voxel :accessor doc-shape :type (member :voxel :line :box :sphere :fill :select)
           :documentation "La forme de la souris : un voxel (trait), ligne, boîte, sphère,
 remplissage, ou sélection d'une boîte.")
+   (brush :initform 1 :accessor doc-brush :type (integer 1 16)
+          :documentation "Côté du pinceau de la forme Voxel : un cube N × N × N.")
    (hollow :initform nil :accessor doc-hollow-p :documentation "Boîtes et sphères creuses.")
    (symmetry :initform '() :accessor doc-symmetry
              :documentation "Axes de symétrie actifs : liste de 0 (X), 1 (Y), 2 (Z).")

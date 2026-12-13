@@ -42,6 +42,14 @@ allocation."
                      (+ (float x 1f0) 1f0 grow) (+ (float y 1f0) 1f0 grow) (+ (float z 1f0) 1f0 grow)
                      *cursor-thickness* r g b)))
 
+(defun build-cursor-box (builder x0 y0 z0 x1 y1 z1 r g b)
+  "Les arêtes des cases (X0 Y0 Z0) à (X1 Y1 Z1) (entiers, bornes comprises),
+un peu agrandies, couleur R G B."
+  (let ((grow *cursor-grow*))
+    (build-box-edges builder (- (float x0 1f0) grow) (- (float y0 1f0) grow) (- (float z0 1f0) grow)
+                     (+ (float x1 1f0) 1f0 grow) (+ (float y1 1f0) 1f0 grow) (+ (float z1 1f0) 1f0 grow)
+                     *cursor-thickness* r g b)))
+
 (defun build-part-outline (builder part)
   "Les arêtes de la boîte de PART, dans son repère."
   (build-box-edges builder 0f0 0f0 0f0 (float (voxel-part-width part) 1f0)

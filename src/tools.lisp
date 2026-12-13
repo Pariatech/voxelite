@@ -59,10 +59,31 @@
           (stroke-last-thickness stroke) (stroke-thickness stroke))
     t))
 
-(defun apply-tool (doc tool part x y z)
-  "Applique TOOL (avec la couleur et la symétrie du document) à la case (X Y Z)
-de PART, dans l'entrée en cours."
-  (edit-voxel doc part tool (doc-color doc) x y z))
+(defparameter *max-brush* 16)
+
+(defun brush-box (size axis direction x y z)
+  "Le cube du pinceau de côté SIZE pour la case (X Y Z) : centré sur elle
+dans le plan de la face, et partant d'elle le long de AXIS dans le sens
+DIRECTION (vers l'extérieur pour poser, vers l'intérieur sinon). Valeurs
+X0 Y0 Z0 X1 Y1 Z1, bornes comprises."
+  (let* ((lo (- (floor (1- size) 2))) (hi (+ lo size -1))
+         (along (* direction (1- size))))
+    (flet ((range (c on-axis)
+             (if on-axis
+                 (if (minusp along) (values (+ c along) c) (values c (+ c along)))
+                 (values (+ c lo) (+ c hi)))))
+      (multiple-value-bind (x0 x1) (range x (= axis 0))
+        (multiple-value-bind (y0 y1) (range y (= axis 1))
+          (multiple-value-bind (z0 z1) (range z (= axis 2))
+            (values x0 y0 z0 x1 y1 z1)))))))
+
+(defun apply-tool (doc tool part x y z &optional (axis 1) (direction 1))
+  "Applique TOOL (avec la couleur, le pinceau et la symétrie du document) à la
+case (X Y Z) de PART, dans l'entrée en cours."
+  (if (= 1 (doc-brush doc))
+      (edit-voxel doc part tool (doc-color doc) x y z)
+      (multiple-value-call #'edit-box doc part tool (doc-color doc)
+        (brush-box (doc-brush doc) axis direction x y z))))
 
 (defun stroke-label (tool shape)
   (if (eq shape :voxel)
@@ -124,7 +145,7 @@ Renvoie le trait (ou NIL : rien à faire, ou remplissage déjà fait)."
 (X Y Z), épaissi le long de l'axe du trait."
   (let ((tool (stroke-tool stroke)))
     (if (eq (stroke-shape stroke) :voxel)
-        (apply-tool doc tool part x y z)
+        (apply-tool doc tool part x y z (stroke-axis stroke) (stroke-direction stroke))
         (let ((extra (* (stroke-thickness stroke) (stroke-direction stroke)))
               (select (eq (stroke-shape stroke) :select)))
           (unless select (doc-revert-edit doc))
@@ -166,7 +187,7 @@ Renvoie le trait (ou NIL : rien à faire, ou remplissage déjà fait)."
             (when (and (or (eq tool :paint)
                            (= (stroke-coordinate stroke) (case (stroke-axis stroke) (0 x) (1 y) (t z))))
                        (stroke-visit stroke x y z))
-              (apply-tool doc tool part x y z)))))))
+              (apply-tool doc tool part x y z (stroke-axis stroke) (stroke-direction stroke))))))))
 
 (defun end-stroke (doc)
   "Ferme l'entrée du trait (une sélection n'en ouvre pas)."

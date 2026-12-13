@@ -172,3 +172,26 @@
     (voxelite::begin-stroke doc pick)
     (is (= 25 (voxel-part-count part)))
     (is (= 9 (voxel-at doc 3 0 3)))))
+
+(test brush-size
+  (let* ((doc (small-doc)) (pose (posed doc))
+         (pick (voxelite::make-pick))
+         (part (voxelite::doc-part doc))
+         (matrix (voxel-pose-matrix pose 0)))
+    (setf (voxelite::doc-brush doc) 3 (voxelite::doc-color doc) 5)
+    ;; Clic sur le sol en (4 0 4) : un cube 3 × 3 × 3 posé dessus, centré.
+    (voxelite::pick-ray pick part matrix 0.5f0 10f0 0.5f0 0f0 -1f0 0f0)
+    (voxelite::begin-stroke doc pick)
+    (voxelite::end-stroke doc)
+    (is (= 27 (voxel-part-count part)))
+    (is (= 5 (voxel-at doc 3 0 3)))
+    (is (= 5 (voxel-at doc 5 2 5)))
+    (is (zerop (voxel-at doc 4 3 4)))
+    ;; Effacer en 2 × 2 × 2 depuis le dessus : vers l'intérieur.
+    (setf (voxelite::doc-tool doc) :erase (voxelite::doc-brush doc) 2)
+    (voxelite::pick-ray pick part matrix 0.5f0 10f0 0.5f0 0f0 -1f0 0f0)
+    (voxelite::begin-stroke doc pick)
+    (voxelite::end-stroke doc)
+    (is (= 19 (voxel-part-count part)))
+    (is (zerop (voxel-at doc 4 1 4)))
+    (is (= 5 (voxel-at doc 4 0 4)) "Deux couches seulement.")))

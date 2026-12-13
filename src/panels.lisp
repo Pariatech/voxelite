@@ -8,7 +8,16 @@
 (defparameter *panel-padding* 12)
 ;; Rangées de boutons du panneau : chaque élément est (:tool action),
 ;; (:shape forme), (:hollow), (:symmetry axe), (:rotate axe), (:flip axe),
-;; (:part ±1 : pièce précédente, suivante) ou (:label texte).
+;; (:part ±1 : pièce précédente, suivante), (:brush ±1), (:brush-size : la
+;; taille du pinceau, affichée) ou (:label texte).
+
+(defparameter *number-labels*
+  (coerce (loop for i from 0 to 16 collect (princ-to-string i)) 'vector)
+  "Textes des petits nombres, pour les afficher sans allocation.")
+
+(defun text-item-p (item)
+  "Vrai pour un élément du panneau qui s'affiche sans être un bouton."
+  (member (first item) '(:label :brush-size)))
 (defparameter *panel-rows*
   '(((:tool :place) (:tool :erase) (:tool :paint))
     ((:shape :voxel) (:shape :line) (:shape :box))
@@ -17,6 +26,7 @@
     ((:shape :select))
     ((:label "Tourner") (:rotate 0) (:rotate 1) (:rotate 2))
     ((:label "Retourner") (:flip 0) (:flip 1) (:flip 2))
+    ((:label "Pinceau") (:brush -1) (:brush-size) (:brush 1))
     ((:label "Pièce") (:part -1) (:part 1))))
 
 (defun panel-x () (- *window-width* *panel-width*))
@@ -41,6 +51,7 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
   "Part de la largeur d'une rangée : un libellé prend deux fois plus qu'un bouton."
   (if (eq (first item) :label) 4 2))
 
+
 (defmacro do-panel-buttons ((item bx by bw bh) &body body)
   "BODY pour chaque élément des rangées du panneau, avec sa case (BX BY BW BH)."
   (let ((x (gensym)) (y (gensym)) (row (gensym)) (width (gensym)) (total (gensym)) (before (gensym)) (previous (gensym)))
@@ -59,13 +70,14 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
                         do (progn ,@body)))))))
 
 (defun panel-item-label (doc item)
-  (declare (ignore doc))
   (ecase (first item)
     (:tool (tool-label (second item)))
     (:shape (shape-label (second item)))
     (:hollow "Creux")
     ((:symmetry :rotate :flip) (case (second item) (0 "X") (1 "Y") (t "Z")))
     (:part (if (minusp (second item)) "<" ">"))
+    (:brush (if (minusp (second item)) "-" "+"))
+    (:brush-size (svref *number-labels* (doc-brush doc)))
     (:label (second item))))
 
 (defun panel-item-active-p (doc item)
@@ -74,7 +86,7 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
     (:shape (eq (doc-shape doc) (second item)))
     (:hollow (doc-hollow-p doc))
     (:symmetry (member (second item) (doc-symmetry doc)))
-    ((:rotate :flip :part :label) nil)))
+    ((:rotate :flip :part :brush :brush-size :label) nil)))
 
 (defun panel-item-click (doc item)
   (ecase (first item)
@@ -85,7 +97,8 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
     (:rotate (doc-rotate-selection doc (second item)))
     (:flip (doc-flip-selection doc (second item)))
     (:part (doc-set-active-part doc (+ (doc-active-part doc) (second item))))
-    (:label nil)))
+    (:brush (setf (doc-brush doc) (max 1 (min *max-brush* (+ (doc-brush doc) (second item))))))
+    ((:label :brush-size) nil)))
 
 (defun mouse-over-panel-p ()
   (>= (mouse-x) (panel-x)))
@@ -94,7 +107,7 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
   "Clic gauche en (MX MY) sur le panneau : bouton ou couleur. Renvoie vrai si
 le clic a servi."
   (or (do-panel-buttons (item bx by bw bh)
-        (when (and (point-in-rect-p mx my bx by bw bh) (not (eq (first item) :label)))
+        (when (and (point-in-rect-p mx my bx by bw bh) (not (text-item-p item)))
           (panel-item-click doc item)
           (return-from panel-click t)))
       (multiple-value-bind (x y-title y-tools button y-palette swatch) (panel-layout)
@@ -127,8 +140,9 @@ le clic a servi."
             (draw-text " *" (+ x w) y-title size :orange)))
         ;; Boutons.
         (do-panel-buttons (item bx by bw bh)
-          (if (eq (first item) :label)
-              (draw-text (second item) bx (+ by (floor (- bh size) 2)) size :lightgray)
+          (if (text-item-p item)
+              (draw-text (panel-item-label doc item) bx (+ by (floor (- bh size) 2)) size
+                         (if (eq (first item) :label) :lightgray :white))
               (draw-button (panel-item-label doc item) bx by bw bh (panel-item-active-p doc item)
                            (point-in-rect-p mx my bx by bw bh) size)))
         ;; Palette : 16 × 16, l'index 0 (vide) en damier.

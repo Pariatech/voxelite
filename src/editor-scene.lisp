@@ -12,7 +12,7 @@
 ;;; pour revenir.
 ;;; Édition : clic gauche (glisser : un trait) avec l'outil actif ; B poser,
 ;;; E effacer, P peindre ; 1 à 5 : voxel, ligne, boîte, sphère, remplissage ;
-;;; H : formes creuses ; X, Y, Z : symétrie ; molette pendant une forme :
+;;; - et = (ou pavé - +) : taille du pinceau Voxel ; H : formes creuses ; X, Y, Z : symétrie ; molette pendant une forme :
 ;;; épaisseur ; 6 : sélection (glisser une boîte) ; Ctrl/Cmd + A (ou + Q) :
 ;;; tout, + C copier, + X couper, + V coller (sous la souris), + D ou Échap :
 ;;; désélectionner ; flèches : déplacer (selon la vue ; Page haut/bas : Y ;
@@ -259,6 +259,10 @@ GL) et refait les chunks sales du modèle."
           (unless (scene-stroke scene)
             (update-selection-keys scene)
             (when (key-pressed-p :key-six) (setf (doc-shape doc) :select))
+            (when (or (key-pressed-p :key-equal :repeat t) (key-pressed-p :key-kp-add :repeat t))
+              (setf (doc-brush doc) (min *max-brush* (1+ (doc-brush doc)))))
+            (when (or (key-pressed-p :key-minus :repeat t) (key-pressed-p :key-kp-subtract :repeat t))
+              (setf (doc-brush doc) (max 1 (1- (doc-brush doc)))))
             (when (key-pressed-p :key-one) (setf (doc-shape doc) :voxel))
             (when (key-pressed-p :key-two) (setf (doc-shape doc) :line))
             (when (key-pressed-p :key-three) (setf (doc-shape doc) :box))
@@ -402,7 +406,14 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
       (multiple-value-bind (x y z) (start-cell (doc-tool doc) (doc-shape doc) pick)
        (when (voxel-part-in-bounds-p (doc-part doc) x y z)
         (multiple-value-bind (r g b) (cursor-color doc)
-          (build-cursor (scene-cursor-builder scene) x y z r g b))
+          (if (and (eq (doc-shape doc) :voxel) (> (doc-brush doc) 1))
+              ;; Le cube du pinceau, comme APPLY-TOOL le posera.
+              (let* ((axis (normal-axis (pick-nx pick) (pick-ny pick) (pick-nz pick)))
+                     (normal (case axis (0 (pick-nx pick)) (1 (pick-ny pick)) (t (pick-nz pick)))))
+                (multiple-value-call #'build-cursor-box (scene-cursor-builder scene)
+                  (brush-box (doc-brush doc) axis (if (eq (doc-tool doc) :place) normal (- normal)) x y z)
+                  r g b))
+              (build-cursor (scene-cursor-builder scene) x y z r g b)))
         (update-mesh (scene-cursor-mesh scene) (scene-cursor-builder scene))
         (draw-mesh shader (scene-cursor-mesh scene) (white-texture) (active-part-matrix scene)))))))
 
@@ -475,7 +486,7 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
     (draw-text (if fly "Vol libre" "Orbite") 12 10 (text-size 24) :white)
     (draw-text (if fly
                    "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite"
-                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S/N")
+                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S/N")
                12 (- *window-height* size 10) size :lightgray)))
 
 (defmethod scene-exit ((scene editor-scene))
@@ -493,6 +504,7 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
         "tool" (string-downcase (doc-tool doc))
         "color" (doc-color doc)
         "shape" (string-downcase (doc-shape doc))
+        "brush" (doc-brush doc)
         "hollow" (json-value (doc-hollow-p doc))
         "symmetry" (mapcar (lambda (a) (string (char "xyz" a))) (doc-symmetry doc))
         "active_part" (voxel-part-name (doc-part doc))
