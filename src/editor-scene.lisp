@@ -22,7 +22,8 @@
 ;;; Alt + clic ou I : pipette ; [ et ] : couleur
 ;;; précédente, suivante ; Ctrl/Cmd + Z : annuler ; Ctrl/Cmd + Maj + Z ou
 ;;; Ctrl/Cmd + Y : rétablir ; Ctrl/Cmd + S : enregistrer ; Ctrl/Cmd + N : nouveau
-;;; modèle (+ Maj : abandonner les modifications). Les touches sont
+;;; modèle (+ Maj : abandonner les modifications) ; Ctrl/Cmd + E : exporter
+;;; en OBJ et glTF dans exports/. Les touches sont
 ;;; physiques (disposition QWERTY) : Ctrl + W, à la place du Z en AZERTY,
 ;;; annule aussi.
 ;;;
@@ -241,6 +242,13 @@ GL) et refait les chunks sales du modèle."
                  (error (e) (say scene "Échec de l'enregistrement : ~a" e))))
               ((scene-stroke scene))
               ((key-pressed-p :key-n) (new-model scene (shift-down-p)))
+              ((key-pressed-p :key-e)
+               (handler-case
+                   (let ((files (append (doc-export (scene-document scene) :obj)
+                                        (doc-export (scene-document scene) :gltf))))
+                     (say scene "Exporté : ~a, ~a" (file-namestring (first files))
+                          (file-namestring (car (last files)))))
+                 (error (e) (say scene "Échec de l'export : ~a" e))))
               ((or (key-pressed-p :key-a) (key-pressed-p :key-q))
                (doc-select-all doc)
                (setf (doc-shape doc) :select))
@@ -527,7 +535,7 @@ Alt, les flèches déplacent la pièce."
     (draw-text (if fly "Vol libre" "Orbite") (+ *parts-panel-width* 12) 10 (text-size 24) :white)
     (draw-text (if fly
                    "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite"
-                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Espace/Maj+Espace : monter/descendre   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S/N")
+                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Espace/Maj+Espace : monter/descendre   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S/N/E")
                (+ *parts-panel-width* 12) (- *window-height* size 10) size :lightgray)))
 
 (defmethod scene-exit ((scene editor-scene))

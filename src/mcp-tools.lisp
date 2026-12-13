@@ -153,19 +153,29 @@ nombre de voxels changés."
               changed (voxel-part-name target) outside))))
 
 (define-mcp-tool "voxel_file"
-    ((action "action" "string" "new : nouveau modèle ; open : ouvrir ; save : enregistrer."
-             :required t :enum ("new" "open" "save"))
+    ((action "action" "string" "new : nouveau modèle ; open : ouvrir ; save : enregistrer ; export : exporter (format)."
+             :required t :enum ("new" "open" "save" "export"))
+     (export-format "format" "string" "Pour export : obj (+ .mtl et texture palette) ou gltf (.glb, hiérarchie des pièces). Les deux par défaut."
+             :enum ("obj" "gltf"))
+     (scale "scale" "number" "Pour export : taille d'un voxel dans le fichier (1 par défaut).")
      (path "path" "string" "Fichier .vxl (relatif : dans models/). Pour open, et save sous un autre nom.")
      (size "size" "array" "Pour new : [w, h, d] de la première pièce (32 × 32 × 32 par défaut).")
      (force "force" "boolean" "Pour new et open : abandonner les modifications non enregistrées."))
-    "Nouveau modèle, ouvrir ou enregistrer un fichier .vxl. Refuse d'abandonner
+    "Nouveau modèle, ouvrir ou enregistrer un fichier .vxl, ou exporter le modèle
+(pose de repos, maillage glouton, couleurs par une texture palette 256 × 1) :
+path relatif dans exports/, par défaut le nom du fichier. Refuse d'abandonner
 un modèle modifié sans force."
   (in-editor (scene doc)
     (flet ((check-unsaved ()
              (when (and (doc-modified-p doc) (not force))
                (error "Le modèle ~a a des modifications non enregistrées : enregistrer, ou force."
                       (doc-title doc)))))
-      (cond ((string= action "save")
+      (cond ((string= action "export")
+             (let ((written (loop for f in (if export-format (list (if (string= export-format "obj") :obj :gltf))
+                                                '(:obj :gltf))
+                                  append (doc-export doc f (and path (pathname-name path)) (or scale 1)))))
+               (format nil "Exporté : ~{~a~^, ~}." written)))
+            ((string= action "save")
              (format nil "Enregistré : ~a" (doc-save doc path)))
             ((string= action "open")
              (unless path (error "Il faut un chemin."))
