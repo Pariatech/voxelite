@@ -6,18 +6,19 @@
 
 (defparameter *panel-width* 248)
 (defparameter *panel-padding* 12)
+(defparameter *parts-panel-width* 232 "Largeur du panneau des pièces, à gauche.")
 ;; Rangées de boutons du panneau : chaque élément est (:tool action),
 ;; (:shape forme), (:hollow), (:symmetry axe), (:rotate axe), (:flip axe),
 ;; (:part ±1 : pièce précédente, suivante), (:brush ±1), (:brush-size : la
 ;; taille du pinceau, affichée) ou (:label texte).
 
 (defparameter *number-labels*
-  (coerce (loop for i from 0 to 16 collect (princ-to-string i)) 'vector)
+  (coerce (loop for i from 0 to 256 collect (princ-to-string i)) 'vector)
   "Textes des petits nombres, pour les afficher sans allocation.")
 
 (defun text-item-p (item)
   "Vrai pour un élément du panneau qui s'affiche sans être un bouton."
-  (member (first item) '(:label :brush-size)))
+  (member (first item) '(:label :brush-size :size-value)))
 (defparameter *panel-rows*
   '(((:tool :place) (:tool :erase) (:tool :paint))
     ((:shape :voxel) (:shape :line) (:shape :box))
@@ -26,8 +27,7 @@
     ((:shape :select))
     ((:label "Tourner") (:rotate 0) (:rotate 1) (:rotate 2))
     ((:label "Retourner") (:flip 0) (:flip 1) (:flip 2))
-    ((:label "Pinceau") (:brush -1) (:brush-size) (:brush 1))
-    ((:label "Pièce") (:part -1) (:part 1))))
+    ((:label "Pinceau") (:brush -1) (:brush-size) (:brush 1))))
 
 (defun panel-x () (- *window-width* *panel-width*))
 
@@ -52,22 +52,31 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
   (if (eq (first item) :label) 4 2))
 
 
+(defmacro do-button-rows ((item bx by bw bh) (rows x y width button) &body body)
+  "BODY pour chaque élément des rangées ROWS posées en (X Y) sur WIDTH points,
+des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
+  (let ((row (gensym)) (total (gensym)) (before (gensym)) (previous (gensym))
+        (x0 (gensym)) (w (gensym)))
+    `(let ((,x0 ,x) (,w (+ 4 ,width)) (,bh ,button))
+       (loop for ,row in ,rows
+             for ,by from ,y by (+ ,bh 4)
+             for ,total = (loop for i in ,row sum (panel-item-weight i))
+             do (loop for ,item in ,row
+                      for ,before = 0 then (+ ,before (panel-item-weight ,previous))
+                      for ,previous = ,item
+                      for ,bx = (+ ,x0 (floor (* ,before ,w) ,total))
+                      for ,bw = (- (floor (* (+ ,before (panel-item-weight ,item)) ,w) ,total)
+                                   (floor (* ,before ,w) ,total) 4)
+                      do (progn ,@body))))))
+
 (defmacro do-panel-buttons ((item bx by bw bh) &body body)
   "BODY pour chaque élément des rangées du panneau, avec sa case (BX BY BW BH)."
-  (let ((x (gensym)) (y (gensym)) (row (gensym)) (width (gensym)) (total (gensym)) (before (gensym)) (previous (gensym)))
-    `(multiple-value-bind (,x y-title ,y ,bh) (panel-layout)
+  (let ((x (gensym)) (y (gensym)) (button (gensym)))
+    `(multiple-value-bind (,x y-title ,y ,button) (panel-layout)
        (declare (ignore y-title))
-       (let ((,width (+ 4 (- *panel-width* (* 2 *panel-padding*)))))
-         (loop for ,row in *panel-rows*
-               for ,by from ,y by (+ ,bh 4)
-               for ,total = (loop for i in ,row sum (panel-item-weight i))
-               do (loop for ,item in ,row
-                        for ,before = 0 then (+ ,before (panel-item-weight ,previous))
-                        for ,previous = ,item
-                        for ,bx = (+ ,x (floor (* ,before ,width) ,total))
-                        for ,bw = (- (floor (* (+ ,before (panel-item-weight ,item)) ,width) ,total)
-                                     (floor (* ,before ,width) ,total) 4)
-                        do (progn ,@body)))))))
+       (do-button-rows (,item ,bx ,by ,bw ,bh)
+           (*panel-rows* ,x ,y (- *panel-width* (* 2 *panel-padding*)) ,button)
+         ,@body))))
 
 (defun panel-item-label (doc item)
   (ecase (first item)
@@ -78,6 +87,13 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
     (:part (if (minusp (second item)) "<" ">"))
     (:brush (if (minusp (second item)) "-" "+"))
     (:brush-size (svref *number-labels* (doc-brush doc)))
+    (:new-part "Nouvelle")
+    (:new-child "Enfant")
+    (:delete-part "Supprimer")
+    (:isolate "Isoler")
+    (:parent (if (minusp (second item)) "<" ">"))
+    (:size (if (minusp (third item)) "-" "+"))
+    (:size-value (svref *number-labels* (part-size (doc-part doc) (second item))))
     (:label (second item))))
 
 (defun panel-item-active-p (doc item)
@@ -86,7 +102,10 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
     (:shape (eq (doc-shape doc) (second item)))
     (:hollow (doc-hollow-p doc))
     (:symmetry (member (second item) (doc-symmetry doc)))
-    ((:rotate :flip :part :brush :brush-size :label) nil)))
+    (:isolate (doc-isolated-p doc))
+    ((:rotate :flip :part :brush :brush-size :label :new-part :new-child :delete-part
+      :parent :size :size-value)
+     nil)))
 
 (defun panel-item-click (doc item)
   (ecase (first item)
@@ -98,10 +117,17 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
     (:flip (doc-flip-selection doc (second item)))
     (:part (doc-set-active-part doc (+ (doc-active-part doc) (second item))))
     (:brush (setf (doc-brush doc) (max 1 (min *max-brush* (+ (doc-brush doc) (second item))))))
-    ((:label :brush-size) nil)))
+    (:new-part (doc-add-part doc))
+    (:new-child (doc-add-part doc :parent (doc-active-part doc)))
+    (:delete-part (doc-delete-part doc (doc-active-part doc)))
+    (:isolate (doc-toggle-isolate doc))
+    (:parent (doc-cycle-parent doc (second item)))
+    (:size (doc-step-size doc (second item) (* (third item) (if (shift-down-p) 8 1))))
+    ((:label :brush-size :size-value) nil)))
 
 (defun mouse-over-panel-p ()
-  (>= (mouse-x) (panel-x)))
+  "Vrai au-dessus d'un des deux panneaux (outils à droite, pièces à gauche)."
+  (or (>= (mouse-x) (panel-x)) (< (mouse-x) *parts-panel-width*)))
 
 (defun panel-click (doc mx my)
   "Clic gauche en (MX MY) sur le panneau : bouton ou couleur. Renvoie vrai si

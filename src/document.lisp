@@ -20,9 +20,9 @@
    (color :initform 120 :accessor doc-color :type (integer 1 255))
    (tool :initform :place :accessor doc-tool :type (member :place :erase :paint)
          :documentation "L'action de la souris.")
-   (shape :initform :voxel :accessor doc-shape :type (member :voxel :line :box :sphere :fill :select)
+   (shape :initform :voxel :accessor doc-shape :type (member :voxel :line :box :sphere :fill :select :pivot)
           :documentation "La forme de la souris : un voxel (trait), ligne, boîte, sphère,
-remplissage, ou sélection d'une boîte.")
+remplissage, sélection d'une boîte, ou pivot (un clic le pose sur la face visée).")
    (brush :initform 1 :accessor doc-brush :type (integer 1 16)
           :documentation "Côté du pinceau de la forme Voxel : un cube N × N × N.")
    (hollow :initform nil :accessor doc-hollow-p :documentation "Boîtes et sphères creuses.")
@@ -33,6 +33,8 @@ remplissage, ou sélection d'une boîte.")
 bornes comprises, x0 <= x1…, ou NIL.")
    (floating :initform nil :accessor doc-floating
              :documentation "Sélection flottante (FLOATING) en cours de déplacement, ou NIL.")
+   (isolated :initform nil :accessor doc-isolated-p
+             :documentation "Ne montrer que la pièce active (vue seulement, pas enregistré).")
    (history :initform (make-history) :reader doc-history)
    (edit :initform nil :accessor doc-edit
          :documentation "Entrée en cours (WITH-EDIT ou un glisser), ou NIL."))
@@ -110,6 +112,14 @@ a déjà changé reste annulable)."
        (unwind-protect (progn ,@body)
          (end-edit ,d)))))
 
+(defun doc-fix-active-part (doc &optional part)
+  "Garde la pièce active valide : PART si elle est encore dans le modèle, sinon
+l'index actuel ramené dans les limites."
+  (let* ((parts (voxel-model-parts (doc-model doc)))
+         (index (and part (position part parts))))
+    (setf (doc-active-part doc)
+          (or index (max 0 (min (doc-active-part doc) (1- (length parts))))))))
+
 (defun doc-edit-change-count (doc)
   "Changements notés jusqu'ici dans l'entrée en cours."
   (edit-change-count (or (doc-edit doc) (error "Pas d'entrée en cours."))))
@@ -138,17 +148,24 @@ cours. Hors de la pièce : rien. Renvoie vrai si le voxel a changé."
       (voxel-model-mark-all-dirty model)
       t)))
 
-(defun doc-undo (doc)
+(defun doc-step (doc direction)
   (doc-commit-floating doc)
-  (let ((label (history-step (doc-history doc) (doc-model doc) :undo)))
-    (when label (setf (doc-modified-p doc) t))
+  (let* ((active (voxel-model-part (doc-model doc) (doc-active-part doc)))
+         (label (history-step (doc-history doc) (doc-model doc) direction)))
+    (when label
+      (setf (doc-modified-p doc) t)
+      (doc-fix-active-part doc active)
+      ;; La sélection visait peut-être une pièce changée : oubliée si elle
+      ;; n'y tient plus.
+      (let ((box (doc-selection doc))
+            (part (doc-part doc)))
+        (when (and box (not (and (voxel-part-in-bounds-p part (first box) (second box) (third box))
+                                 (voxel-part-in-bounds-p part (fourth box) (fifth box) (sixth box)))))
+          (setf (doc-selection doc) nil))))
     label))
 
-(defun doc-redo (doc)
-  (doc-commit-floating doc)
-  (let ((label (history-step (doc-history doc) (doc-model doc) :redo)))
-    (when label (setf (doc-modified-p doc) t))
-    label))
+(defun doc-undo (doc) (doc-step doc :undo))
+(defun doc-redo (doc) (doc-step doc :redo))
 
 (defun doc-revert-edit (doc)
   "Défait ce que l'entrée en cours a changé et la vide (elle reste ouverte) :

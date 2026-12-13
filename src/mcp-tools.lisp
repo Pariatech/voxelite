@@ -42,6 +42,18 @@
     (and box (ht "from" (subseq box 0 3) "to" (subseq box 3)
                  "floating" (json-value (doc-floating doc))))))
 
+(defun part-info (model index)
+  (let ((part (voxel-model-part model index)))
+    (ht "index" index
+        "name" (voxel-part-name part)
+        "parent" (let ((p (voxel-part-parent part))) (if (minusp p) nil p))
+        "size" (list (voxel-part-width part) (voxel-part-height part) (voxel-part-depth part))
+        "pivot" (list (voxel-part-pivot-x part) (voxel-part-pivot-y part) (voxel-part-pivot-z part))
+        "offset" (list (voxel-part-offset-x part) (voxel-part-offset-y part) (voxel-part-offset-z part))
+        "rotation" (coerce (voxel-part-rotation part) 'list)
+        "voxels" (voxel-part-count part)
+        "visible" (json-value (voxel-part-visible-p part)))))
+
 (defun document-info (doc)
   (let ((model (doc-model doc)))
     (ht "file" (or (doc-path doc) nil)
@@ -53,20 +65,9 @@
         "symmetry" (format nil "~{~a~}" (mapcar (lambda (a) (char "xyz" a)) (doc-symmetry doc)))
         "color_hex" (argb-hex (aref (voxel-model-palette model) (doc-color doc)))
         "active_part" (doc-active-part doc)
-        "parts" (loop for part across (voxel-model-parts model)
-                      for i from 0
-                      collect (ht "index" i
-                                  "name" (voxel-part-name part)
-                                  "parent" (let ((p (voxel-part-parent part)))
-                                             (if (minusp p) nil p))
-                                  "size" (list (voxel-part-width part) (voxel-part-height part)
-                                               (voxel-part-depth part))
-                                  "pivot" (list (voxel-part-pivot-x part) (voxel-part-pivot-y part)
-                                                (voxel-part-pivot-z part))
-                                  "offset" (list (voxel-part-offset-x part) (voxel-part-offset-y part)
-                                                 (voxel-part-offset-z part))
-                                  "voxels" (voxel-part-count part)
-                                  "visible" (json-value (voxel-part-visible-p part))))
+        "isolated" (json-value (doc-isolated-p doc))
+        "parts" (loop for i below (voxel-model-part-count model)
+                      collect (part-info model i))
         "colors_used" (let ((used (make-hash-table :test #'equal))
                             (palette (voxel-model-palette model)))
                         (loop for part across (voxel-model-parts model)
@@ -340,3 +341,89 @@ rien. Renvoie la sélection en JSON."
                                                              (floating-depth *clipboard*)))
                           "undo" (length (history-undo (doc-history doc))))
                       s)))))
+
+(defun parse-numbers (value name count)
+  (unless (and (listp value) (= count (length value)) (every #'realp value))
+    (error "~a ~s : attendu ~d nombres." name value count))
+  value)
+
+(define-mcp-tool "voxel_part"
+    ((action "action" "string" "create : nouvelle pièce ; delete : la supprimer avec ses descendantes ; set : changer ses propriétés ; resize : changer sa taille ; activate : en faire la pièce active (souris) ; show, hide : la montrer, la cacher ; isolate : ne montrer que la pièce active (bascule, vue seulement)."
+             :required t :enum ("create" "delete" "set" "resize" "activate" "show" "hide" "isolate"))
+     (part "part" "string" "Pièce visée : nom ou index. Par défaut, la pièce active. Pour create : ignoré.")
+     (name "name" "string" "create : nom (unique) ; set : nouveau nom.")
+     (size "size" "array" "create, resize : [w, h, d], de 1 à 256.")
+     (parent "parent" "string" "create, set : pièce parente (nom ou index) ; \"\" pour une racine. Changer de parent garde le pivot à sa place dans le monde.")
+     (offset "offset" "array" "create, set : [x, y, z], décalage dans le repère du parent (voxels). Par défaut à create : une racine est centrée sur l'origine au sol, un enfant est au coin de son parent.")
+     (pivot "pivot" "array" "set : [x, y, z] du pivot, en voxels de la pièce (la pièce ne bouge pas). Une articulation se met souvent au centre d'une face : 0.5 près.")
+     (rotation "rotation" "array" "set : rotation de repos autour du pivot : [x, y, z] en degrés (appliqués X, puis Y, puis Z) ou [x, y, z, w] (quaternion).")
+     (anchor "anchor" "array" "resize : par axe, le côté qui reste en place : \"low\", \"center\" ou \"high\" (par défaut [\"center\", \"low\", \"center\"]). Le contenu ne bouge pas dans le monde."))
+    "Crée, règle, redimensionne ou supprime une pièce du modèle. Une pièce est
+placée dans son parent : le point P de la pièce va en R·(P − pivot) + pivot +
+offset. Chaque changement est une entrée d'historique (set en fait une par
+propriété). Renvoie la pièce en JSON (voir voxel_info)."
+  (in-editor (scene doc)
+    (when (and (doc-edit doc) (not (doc-floating doc)))
+      (error "Une modification est en cours (trait à la souris)."))
+    (let* ((model (doc-model doc))
+           (parent-index (and parent (if (string= parent "") nil (part-index doc (part-designator parent)))))
+           (index
+             (cond
+               ((string= action "create")
+                (let ((size (if size (parse-point size "size") *new-part-size*)))
+                  (unless (every (lambda (n) (<= 1 n +voxel-max-size+)) size)
+                    (error "Taille ~s hors de 1 à ~d." size +voxel-max-size+))
+                  (doc-add-part doc :name name :size size :parent parent-index
+                                    :offset (and offset (parse-numbers offset "offset" 3)))))
+               ((string= action "delete")
+                (let ((i (part-index doc (part-designator part))))
+                  (doc-delete-part doc i)
+                  (doc-active-part doc)))
+               ((string= action "activate")
+                (doc-set-active-part doc (part-index doc (part-designator part))))
+               ((or (string= action "show") (string= action "hide"))
+                (let ((i (part-index doc (part-designator part))))
+                  (doc-set-part-visible doc i (string= action "show"))
+                  i))
+               ((string= action "isolate")
+                (doc-toggle-isolate doc)
+                (doc-active-part doc))
+               ((string= action "resize")
+                (let ((i (part-index doc (part-designator part)))
+                      (size (parse-point (or size (error "Il faut size.")) "size")))
+                  (unless (every (lambda (n) (<= 1 n +voxel-max-size+)) size)
+                    (error "Taille ~s hors de 1 à ~d." size +voxel-max-size+))
+                  (apply #'doc-resize-part doc i
+                         (append size
+                                 (list (if anchor
+                                           (mapcar (lambda (a)
+                                                     (cond ((equal a "low") :low) ((equal a "center") :center)
+                                                           ((equal a "high") :high)
+                                                           (t (error "Ancrage ~s : low, center ou high." a))))
+                                                   (parse-numbers-list anchor))
+                                           '(:center :low :center)))))
+                  i))
+               ((string= action "set")
+                (let ((i (part-index doc (part-designator part))))
+                  (when parent
+                    (setf i (doc-set-part-parent doc i parent-index)))
+                  (when pivot
+                    (apply #'doc-set-part-pivot doc i (parse-numbers pivot "pivot" 3)))
+                  (when offset
+                    (apply #'doc-set-part-offset doc i (parse-numbers offset "offset" 3)))
+                  (when rotation
+                    (unless (and (listp rotation) (member (length rotation) '(3 4)) (every #'realp rotation))
+                      (error "Rotation ~s : [x, y, z] en degrés ou [x, y, z, w]." rotation))
+                    (let ((q (if (= 3 (length rotation)) (coerce (apply #'euler-quat rotation) 'list) rotation)))
+                      (apply #'doc-set-part-rotation doc i q)))
+                  (when name
+                    (doc-rename-part doc i name))
+                  i))
+               (t (error "Action inconnue : ~a." action)))))
+      (with-output-to-string (s)
+        (yason:encode (part-info model index) s)))))
+
+(defun parse-numbers-list (value)
+  (unless (and (listp value) (= 3 (length value)))
+    (error "Ancrage ~s : attendu trois valeurs." value))
+  value)

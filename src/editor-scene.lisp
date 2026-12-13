@@ -49,6 +49,7 @@
    (cursor-mesh :initform nil :accessor scene-cursor-mesh)
    (outline-mesh :initform nil :accessor scene-outline-mesh)
    (selection-mesh :initform nil :accessor scene-selection-mesh)
+   (gizmo-mesh :initform nil :accessor scene-gizmo-mesh)
    (symmetry-meshes :initform (vector nil nil nil) :reader scene-symmetry-meshes
                     :documentation "Un maillage dynamique par plan de symétrie.")
    (buffers :initform (make-instance 'panel-buffers) :reader scene-buffers)
@@ -103,6 +104,8 @@ GL) et refait les chunks sales du modèle."
     (setf (scene-outline-mesh scene) (load-mesh (scene-cursor-builder scene) :dynamic t)))
   (unless (scene-selection-mesh scene)
     (setf (scene-selection-mesh scene) (load-mesh (scene-cursor-builder scene) :dynamic t)))
+  (unless (scene-gizmo-mesh scene)
+    (setf (scene-gizmo-mesh scene) (load-mesh (scene-cursor-builder scene) :dynamic t)))
   (let ((meshes (scene-symmetry-meshes scene)))
     (dotimes (i 3)
       (unless (aref meshes i)
@@ -123,6 +126,9 @@ GL) et refait les chunks sales du modèle."
   (when (scene-selection-mesh scene)
     (unload-mesh (scene-selection-mesh scene))
     (setf (scene-selection-mesh scene) nil))
+  (when (scene-gizmo-mesh scene)
+    (unload-mesh (scene-gizmo-mesh scene))
+    (setf (scene-gizmo-mesh scene) nil))
   (let ((meshes (scene-symmetry-meshes scene)))
     (dotimes (i 3)
       (when (aref meshes i)
@@ -160,17 +166,6 @@ GL) et refait les chunks sales du modèle."
   "1, -1 ou 0 selon les touches POSITIVE et NEGATIVE (listes de touches)."
   (flet ((down (keys) (some #'key-down-p keys)))
     (- (if (down positive) 1f0 0f0) (if (down negative) 1f0 0f0))))
-
-(defun shift-down-p ()
-  (or (key-down-p :key-left-shift) (key-down-p :key-right-shift)))
-
-(defun command-down-p ()
-  "Ctrl, ou Cmd sous macOS."
-  (or (key-down-p :key-left-control) (key-down-p :key-right-control)
-      (key-down-p :key-left-super) (key-down-p :key-right-super)))
-
-(defun alt-down-p ()
-  (or (key-down-p :key-left-alt) (key-down-p :key-right-alt)))
 
 (defun enter-fly (scene)
   (setf (scene-dragging scene) nil)
@@ -212,7 +207,11 @@ GL) et refait les chunks sales du modèle."
                (progn (end-stroke doc)
                       (setf (scene-stroke scene) nil))))
           ((mouse-button-pressed-p :mouse-button-left)
-           (cond ((mouse-over-panel-p) (panel-click doc (mouse-x) (mouse-y)))
+           (cond ((mouse-over-panel-p)
+                  (handler-case (if (mouse-over-parts-panel-p)
+                                    (parts-panel-click doc (mouse-x) (mouse-y))
+                                    (panel-click doc (mouse-x) (mouse-y)))
+                    (error (e) (say scene "~a" e))))
                  ((alt-down-p) (pick-color doc pick))
                  ((and (eq (doc-shape doc) :fill) (eq (doc-tool doc) :place) (pick-kind pick))
                   (let ((before (history-undo (doc-history doc))))
@@ -311,9 +310,28 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
         (let ((s (if (plusp fx) 1 -1))) (values s 0 0 s))
         (let ((s (if (plusp fz) 1 -1))) (values 0 s (- s) 0)))))
 
+(defun update-part-keys (scene)
+  "Alt + flèches (selon la vue), Alt + Page haut/bas : déplacer la pièce active
+(Maj : × 8)."
+  (let ((doc (scene-document scene))
+        (step (if (shift-down-p) 8 1)))
+    (multiple-value-bind (fx fz rx rz) (view-axes (scene-view scene))
+      (flet ((move (dx dy dz)
+               (doc-move-part doc (doc-active-part doc) (* step dx) (* step dy) (* step dz))))
+        (when (key-pressed-p :key-up :repeat t) (move fx 0 fz))
+        (when (key-pressed-p :key-down :repeat t) (move (- fx) 0 (- fz)))
+        (when (key-pressed-p :key-right :repeat t) (move rx 0 rz))
+        (when (key-pressed-p :key-left :repeat t) (move (- rx) 0 (- rz)))
+        (when (key-pressed-p :key-page-up :repeat t) (move 0 1 0))
+        (when (key-pressed-p :key-page-down :repeat t) (move 0 -1 0))))))
+
 (defun update-selection-keys (scene)
-  "Flèches, Page haut/bas, R, Suppr, Entrée, Échap, pour la sélection."
+  "Flèches, Page haut/bas, R, Suppr, Entrée, Échap, pour la sélection ; avec
+Alt, les flèches déplacent la pièce."
   (let ((doc (scene-document scene)))
+    (when (alt-down-p)
+      (update-part-keys scene)
+      (return-from update-selection-keys))
     (when (doc-selection doc)
       (let ((step (if (shift-down-p) 8 1)))
         (multiple-value-bind (fx fz rx rz) (view-axes (scene-view scene))
@@ -445,6 +463,19 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
       (update-mesh (scene-selection-mesh scene) (scene-cursor-builder scene))
       (draw-mesh shader (scene-selection-mesh scene) (white-texture) (active-part-matrix scene)))))
 
+(defun draw-gizmo (scene shader)
+  "Le repère du pivot de la pièce active, par-dessus le modèle."
+  (let* ((part (doc-part (scene-document scene)))
+         (length (max 2f0 (min 8f0 (* 0.3f0 (float (max (voxel-part-width part) (voxel-part-height part)
+                                                         (voxel-part-depth part))
+                                                    1f0))))))
+    (build-gizmo (scene-cursor-builder scene) (voxel-part-pivot-x part) (voxel-part-pivot-y part)
+                 (voxel-part-pivot-z part) length)
+    (update-mesh (scene-gizmo-mesh scene) (scene-cursor-builder scene))
+    (set-depth-test nil)
+    (draw-mesh shader (scene-gizmo-mesh scene) (white-texture) (active-part-matrix scene))
+    (set-depth-test t)))
+
 (defun draw-symmetry (scene shader)
   "Les plans de symétrie actifs, au milieu de la pièce active."
   (let* ((doc (scene-document scene))
@@ -475,24 +506,29 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
     (destructuring-bind (lx ly lz) *light-direction*
       (let ((shader (use-flat-shader (view-camera view) lx ly lz *light* *ambient*)))
         (draw-mesh shader (scene-grid-mesh scene) (white-texture))
-        (draw-voxel-model shader (scene-renderer scene) (scene-pose scene))
+        (if (doc-isolated-p (scene-document scene))
+            (draw-voxel-part shader (scene-renderer scene) (scene-pose scene)
+                             (doc-active-part (scene-document scene)))
+            (draw-voxel-model shader (scene-renderer scene) (scene-pose scene)))
         (draw-outline scene shader)
         (draw-symmetry scene shader)
         (draw-selection scene shader)
+        (draw-gizmo scene shader)
         (draw-cursor scene shader)))
     (end-3d)
     (blit-render-target target 0 0 *window-width* *window-height*)
     (draw-hud scene)
+    (draw-parts-panel scene)
     (draw-panel scene)))
 
 (defun draw-hud (scene)
   (let ((size (text-size 20))
         (fly (eq (view-mode (scene-view scene)) :fly)))
-    (draw-text (if fly "Vol libre" "Orbite") 12 10 (text-size 24) :white)
+    (draw-text (if fly "Vol libre" "Orbite") (+ *parts-panel-width* 12) 10 (text-size 24) :white)
     (draw-text (if fly
                    "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite"
                    "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Espace/Maj+Espace : monter/descendre   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S/N")
-               12 (- *window-height* size 10) size :lightgray)))
+               (+ *parts-panel-width* 12) (- *window-height* size 10) size :lightgray)))
 
 (defmethod scene-exit ((scene editor-scene))
   (unload-meshes scene)

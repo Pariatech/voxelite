@@ -55,3 +55,18 @@ un peu agrandies, couleur R G B."
   (build-box-edges builder 0f0 0f0 0f0 (float (voxel-part-width part) 1f0)
                    (float (voxel-part-height part) 1f0) (float (voxel-part-depth part) 1f0)
                    *outline-thickness* 0.45f0 0.47f0 0.52f0))
+
+(defparameter *gizmo-thickness* 0.14f0)
+
+(defun build-gizmo (builder px py pz length)
+  "Le repère du pivot (PX PY PZ) : un cube blanc et trois baguettes de LENGTH,
+X rouge, Y verte, Z bleue (24 quads). Sans allocation."
+  (declare (type single-float px py pz length))
+  (builder-reset builder)
+  (let ((h (* 0.5f0 *gizmo-thickness*))
+        (c (* 1.6f0 *gizmo-thickness*)))
+    (box-quads builder (- px c) (- py c) (- pz c) (+ px c) (+ py c) (+ pz c) 1f0 1f0 1f0)
+    (box-quads builder px (- py h) (- pz h) (+ px length) (+ py h) (+ pz h) 0.95f0 0.3f0 0.3f0)
+    (box-quads builder (- px h) py (- pz h) (+ px h) (+ py length) (+ pz h) 0.35f0 0.9f0 0.35f0)
+    (box-quads builder (- px h) (- py h) pz (+ px h) (+ py h) (+ pz length) 0.35f0 0.5f0 1f0))
+  builder)

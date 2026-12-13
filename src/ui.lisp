@@ -36,3 +36,16 @@ Renvoie la largeur dessinée."
   "Dessine TEXT ; renvoie sa largeur."
   (draw-text text x y size color)
   (measure-text text size))
+
+;;; Touches de modification
+
+(defun shift-down-p ()
+  (or (key-down-p :key-left-shift) (key-down-p :key-right-shift)))
+
+(defun command-down-p ()
+  "Ctrl, ou Cmd sous macOS."
+  (or (key-down-p :key-left-control) (key-down-p :key-right-control)
+      (key-down-p :key-left-super) (key-down-p :key-right-super)))
+
+(defun alt-down-p ()
+  (or (key-down-p :key-left-alt) (key-down-p :key-right-alt)))

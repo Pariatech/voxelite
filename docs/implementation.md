@@ -141,7 +141,7 @@ Chaque outil passe par `call-in-main-thread` et par les commandes du §2.4 : une
 1. ✅ **Voir un modèle** : `voxel-model` (données, maillage par chunks avec AO, dessin), une pièce d'exemple codée en dur, caméra en orbite et vol libre, grille au sol.
 2. ✅ **Éditer** : visée, poser / enlever / peindre / pipette, palette à l'écran (premiers widgets), annuler/rétablir, lecture/écriture `.vxl`. Outils `voxel_info`, `voxel_slice`, `voxel_set`, `voxel_file`, `voxel_undo`.
 3. ✅ **Outils complets** : formes, remplissage, symétrie, sélection et presse-papiers ; `voxel_shape`, `voxel_palette`, `voxel_select`. → *premier jalon utilisable.*
-4. **Pièces** : arbre de pièces, pivots, gizmo, panneau ; `voxel_part`.
+4. ✅ **Pièces** : arbre de pièces, pivots, gizmo, panneau ; `voxel_part`. Le gizmo montre le pivot (repère X Y Z) ; on le place d'un clic (outil Pivot) ou par `voxel_part`, on déplace la pièce par Alt + flèches. Renommer et la rotation de repos passent par `voxel_part` (pas encore de champ texte).
 5. **Export OBJ puis glTF** (pose de repos).
 6. **Animation** : clips, timeline, images clés, lecture ; export glTF des animations ; `voxel_keyframe`.
 7. **Planches de sprites** et chargement d'un modèle dans rogue-dungeon-crawler (validation du module game-kit en conditions réelles).
