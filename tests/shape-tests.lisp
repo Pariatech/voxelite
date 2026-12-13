@@ -126,9 +126,40 @@
     (is (= 1 (length (voxelite::history-undo (voxelite::doc-history doc)))))
     (voxelite::doc-undo doc)
     (is (zerop (voxel-part-count part)))
-    ;; Remplissage : un clic, une entrée, la couche du sol seulement.
+    ;; Remplissage sur un sol ouvert : rien (pas tout le plan).
     (setf (voxelite::doc-shape doc) :fill)
     (voxelite::pick-ray pick part matrix 0.5f0 10f0 0.5f0 0f0 -1f0 0f0)
     (is (null (voxelite::begin-stroke doc pick)))
-    (is (= 64 (voxel-part-count part)))
-    (is (zerop (voxel-at doc 0 1 0)))))
+    (is (zerop (voxel-part-count part)))
+    (is (= 0 (length (voxelite::history-undo (voxelite::doc-history doc)))))))
+
+(defun frame (doc y)
+  "Un cadre de (1 Y 1) à (5 Y 5), vide au milieu (3 × 3)."
+  (shape doc :box :set 7 (list 1 y 1) (list 5 y 5) :hollow t)
+  (shape doc :box :erase 0 (list 2 y 2) (list 4 y 4)))
+
+(test mouse-fill-enclosed
+  (let* ((doc (small-doc)) (pose (posed doc))
+         (pick (voxelite::make-pick))
+         (part (voxelite::doc-part doc))
+         (matrix (voxel-pose-matrix pose 0)))
+    (setf (voxelite::doc-shape doc) :fill (voxelite::doc-color doc) 9)
+    ;; Dessus d'un cadre en Y = 3 (le rayon tombe sur le bord, en (1 3 1)) :
+    ;; l'intérieur du cadre se remplit, dans sa couche.
+    (frame doc 3)
+    (is (= 16 (voxel-part-count part)))
+    (voxelite::pick-ray pick part matrix -2.5f0 10f0 -2.5f0 0f0 -1f0 0f0)
+    (is (eq :voxel (voxelite::pick-kind pick)))
+    (voxelite::begin-stroke doc pick)
+    (is (= 25 (voxel-part-count part)))
+    (is (= 9 (voxel-at doc 3 3 3)))
+    (is (zerop (voxel-at doc 3 4 3)) "Pas la couche du dessus.")
+    (voxelite::doc-undo doc)
+    ;; Sol au milieu d'un contour posé au sol : l'intérieur se remplit.
+    (shape doc :box :erase 0 '(1 3 1) '(5 3 5))
+    (frame doc 0)
+    (voxelite::pick-ray pick part matrix -0.5f0 10f0 -0.5f0 0f0 -1f0 0f0)
+    (is (eq :floor (voxelite::pick-kind pick)))
+    (voxelite::begin-stroke doc pick)
+    (is (= 25 (voxel-part-count part)))
+    (is (= 9 (voxel-at doc 3 0 3)))))

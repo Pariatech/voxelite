@@ -129,6 +129,60 @@ toute la pièce. Renvoie une liste d'indices linéaires (X + W·(Z + D·Y))."
           (multiple-value-bind (cy cz) (floor rest d)
             (edit-voxel doc part action index cx cy cz)))))))
 
+;;; Remplir une zone fermée (Poser + Remplir à la souris) : on vise le dessus
+;;; d'un cadre, ou le sol au milieu d'un contour, et c'est l'intérieur qui se
+;;; remplit, pas le plan entier.
+
+(defun region-open-p (part region axis)
+  "Vrai si une case de REGION (indices) touche le bord de sa couche (le bord de
+la pièce, hors de l'axe AXIS) : la zone n'est pas fermée."
+  (let ((w (voxel-part-width part)) (h (voxel-part-height part)) (d (voxel-part-depth part)))
+    (dolist (i region nil)
+      (multiple-value-bind (rest x) (floor i w)
+        (multiple-value-bind (y z) (floor rest d)
+          (when (or (and (/= axis 0) (or (= x 0) (= x (1- w))))
+                    (and (/= axis 1) (or (= y 0) (= y (1- h))))
+                    (and (/= axis 2) (or (= z 0) (= z (1- d)))))
+            (return t)))))))
+
+(defun enclosed-regions (part x y z axis tx ty tz)
+  "Zones vides et fermées à remplir, dans la couche perpendiculaire à AXIS :
+celle de la case (TX TY TZ) si elle est vide et fermée ; sinon, dans la couche
+du voxel (X Y Z) (NIL si on vise le sol), celles qui bordent ce voxel et les
+voxels de même couleur reliés à lui. Renvoie une liste d'indices."
+  (let ((w (voxel-part-width part)) (d (voxel-part-depth part)))
+    (flet ((cell (i) (multiple-value-bind (rest cx) (floor i w)
+                       (multiple-value-bind (cy cz) (floor rest d) (values cx cy cz)))))
+      (or (when (and (voxel-part-in-bounds-p part tx ty tz) (zerop (voxel-part-voxel part tx ty tz)))
+            (let ((region (fill-region part tx ty tz axis)))
+              (unless (region-open-p part region axis) region)))
+          (when (and x (voxel-part-in-bounds-p part x y z))
+            (let ((seen (make-hash-table)) (result '()))
+              (dolist (i (fill-region part x y z axis))
+                (multiple-value-bind (cx cy cz) (cell i)
+                  (loop for (dx dy dz) in '((1 0 0) (-1 0 0) (0 1 0) (0 -1 0) (0 0 1) (0 0 -1))
+                        for nx = (+ cx dx) for ny = (+ cy dy) for nz = (+ cz dz)
+                        when (and (zerop (case axis (0 dx) (1 dy) (t dz)))
+                                  (voxel-part-in-bounds-p part nx ny nz)
+                                  (zerop (voxel-part-voxel part nx ny nz))
+                                  (not (gethash (+ nx (* w (+ nz (* d ny)))) seen)))
+                          do (let ((region (fill-region part nx ny nz axis)))
+                               (dolist (j region) (setf (gethash j seen) t))
+                               (unless (region-open-p part region axis)
+                                 (setf result (nconc region result)))))))
+              result))))))
+
+(defun edit-fill-enclosed (doc part index x y z axis tx ty tz)
+  "Pose la couleur INDEX dans les zones de ENCLOSED-REGIONS. Renvoie le nombre
+de cases remplies (avant symétrie), 0 s'il n'y a pas de zone fermée."
+  (let ((region (enclosed-regions part x y z axis tx ty tz))
+        (w (voxel-part-width part)) (d (voxel-part-depth part)))
+    (dolist (i region)
+      (multiple-value-bind (rest cx) (floor i w)
+        (multiple-value-bind (cy cz) (floor rest d)
+          (edit-voxel doc part :place index cx cy cz))))
+    (length region)))
+
 (defun edit-shape (doc part shape action index x0 y0 z0 x1 y1 z1 &key hollow axis)
   "Forme SHAPE (:VOXEL, :LINE, :BOX, :SPHERE, :FILL) de (X0 Y0 Z0) à
 (X1 Y1 Z1) ; :VOXEL et :FILL n'utilisent que le premier point."

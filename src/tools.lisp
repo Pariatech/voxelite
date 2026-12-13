@@ -13,9 +13,11 @@
 ;;;   l'épaisseur le long de la normale (vers l'extérieur pour poser, vers
 ;;;   l'intérieur sinon). L'aperçu est la forme elle-même : à chaque changement,
 ;;;   l'entrée en cours est défaite puis refaite (DOC-REVERT-EDIT).
-;;; - Remplissage (un clic) : poser remplit les cases vides connexes dans la
-;;;   couche de la face visée ; effacer et peindre agissent sur les voxels
-;;;   connexes de la même couleur, en 3D.
+;;; - Remplissage (un clic) : poser remplit une zone vide fermée, dans le plan
+;;;   de la face visée : celle de la case visée (le sol au milieu d'un
+;;;   contour), sinon l'intérieur du cadre dont on vise le dessus
+;;;   (EDIT-FILL-ENCLOSED) ; jamais un plan ouvert. Effacer et peindre agissent
+;;;   sur les voxels connexes de la même couleur, en 3D.
 ;;; - Sélection : comme une boîte (glisser, molette pour l'épaisseur, vers
 ;;;   l'intérieur), mais sans rien modifier ; un clic dans le vide désélectionne.
 ;;; - Pipette (Alt + clic, ou I) : la couleur du voxel visé devient la couleur
@@ -95,7 +97,12 @@ Renvoie le trait (ou NIL : rien à faire, ou remplissage déjà fait)."
               (if (eq shape :fill)
                   (progn
                     (with-edit (doc (stroke-label tool shape))
-                      (edit-fill doc part tool (doc-color doc) x y z (when (eq tool :place) axis)))
+                      (if (eq tool :place)
+                          (let ((voxel (eq (pick-kind pick) :voxel)))
+                            (edit-fill-enclosed doc part (doc-color doc)
+                                                (and voxel (pick-x pick)) (pick-y pick) (pick-z pick)
+                                                axis x y z))
+                          (edit-fill doc part tool (doc-color doc) x y z)))
                     nil)
                   (let ((stroke (make-instance 'stroke :tool tool :shape shape :axis axis
                                                        :coordinate coordinate
