@@ -20,7 +20,8 @@
 ;;; Retour arrière : effacer ; Entrée : poser la sélection flottante ;
 ;;; Alt + clic ou I : pipette ; [ et ] : couleur
 ;;; précédente, suivante ; Ctrl/Cmd + Z : annuler ; Ctrl/Cmd + Maj + Z ou
-;;; Ctrl/Cmd + Y : rétablir ; Ctrl/Cmd + S : enregistrer. Les touches sont
+;;; Ctrl/Cmd + Y : rétablir ; Ctrl/Cmd + S : enregistrer ; Ctrl/Cmd + N : nouveau
+;;; modèle (+ Maj : abandonner les modifications). Les touches sont
 ;;; physiques (disposition QWERTY) : Ctrl + W, à la place du Z en AZERTY,
 ;;; annule aussi.
 ;;;
@@ -234,6 +235,7 @@ GL) et refait les chunks sales du modèle."
                (handler-case (say scene "Enregistré : ~a" (file-namestring (doc-save doc)))
                  (error (e) (say scene "Échec de l'enregistrement : ~a" e))))
               ((scene-stroke scene))
+              ((key-pressed-p :key-n) (new-model scene (shift-down-p)))
               ((or (key-pressed-p :key-a) (key-pressed-p :key-q))
                (doc-select-all doc)
                (setf (doc-shape doc) :select))
@@ -266,6 +268,15 @@ GL) et refait les chunks sales du modèle."
             (setf (doc-color doc) (1+ (mod (- (doc-color doc) 2) 255))))
           (when (key-pressed-p :key-right-bracket :repeat t)
             (setf (doc-color doc) (1+ (mod (doc-color doc) 255))))))))
+
+(defun new-model (scene force)
+  "Ctrl + N : nouveau modèle d'une pièce de *DEFAULT-PART-SIZE* ; refuse
+d'abandonner des modifications sauf si FORCE (Ctrl + Maj + N)."
+  (let ((doc (scene-document scene)))
+    (if (and (doc-modified-p doc) (not force))
+        (say scene "Modifications non enregistrées : Ctrl+S, ou Ctrl+Maj+N pour les abandonner.")
+        (progn (set-document scene (make-document))
+               (say scene "Nouveau modèle : ~{~d~^×~}." *default-part-size*)))))
 
 (defun paste-here (scene)
   "Colle sous la souris (la case visée), sinon au coin de la sélection, sinon
@@ -459,7 +470,7 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
     (draw-text (if fly "Vol libre" "Orbite") 12 10 (text-size 24) :white)
     (draw-text (if fly
                    "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite"
-                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S")
+                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S/N")
                12 (- *window-height* size 10) size :lightgray)))
 
 (defmethod scene-exit ((scene editor-scene))

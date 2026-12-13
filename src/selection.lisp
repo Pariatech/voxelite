@@ -36,6 +36,12 @@
   (doc-commit-floating doc)
   (setf (doc-selection doc) (clamp-box (doc-part doc) x0 y0 z0 x1 y1 z1)))
 
+(defun doc-set-active-part (doc index)
+  "La pièce INDEX (modulo le nombre de pièces) devient active ; la sélection,
+propre à une pièce, est posée puis oubliée. Renvoie l'index."
+  (doc-deselect doc)
+  (setf (doc-active-part doc) (mod index (voxel-model-part-count (doc-model doc)))))
+
 (defun doc-select-all (doc)
   (let ((part (doc-part doc)))
     (doc-select doc 0 0 0 (1- (voxel-part-width part)) (1- (voxel-part-height part))

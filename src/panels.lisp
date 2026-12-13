@@ -7,8 +7,8 @@
 (defparameter *panel-width* 248)
 (defparameter *panel-padding* 12)
 ;; Rangées de boutons du panneau : chaque élément est (:tool action),
-;; (:shape forme), (:hollow), (:symmetry axe), (:rotate axe), (:flip axe) ou
-;; (:label texte).
+;; (:shape forme), (:hollow), (:symmetry axe), (:rotate axe), (:flip axe),
+;; (:part ±1 : pièce précédente, suivante) ou (:label texte).
 (defparameter *panel-rows*
   '(((:tool :place) (:tool :erase) (:tool :paint))
     ((:shape :voxel) (:shape :line) (:shape :box))
@@ -16,7 +16,8 @@
     ((:label "Symétrie") (:symmetry 0) (:symmetry 1) (:symmetry 2))
     ((:shape :select))
     ((:label "Tourner") (:rotate 0) (:rotate 1) (:rotate 2))
-    ((:label "Retourner") (:flip 0) (:flip 1) (:flip 2))))
+    ((:label "Retourner") (:flip 0) (:flip 1) (:flip 2))
+    ((:label "Pièce") (:part -1) (:part 1))))
 
 (defun panel-x () (- *window-width* *panel-width*))
 
@@ -64,6 +65,7 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
     (:shape (shape-label (second item)))
     (:hollow "Creux")
     ((:symmetry :rotate :flip) (case (second item) (0 "X") (1 "Y") (t "Z")))
+    (:part (if (minusp (second item)) "<" ">"))
     (:label (second item))))
 
 (defun panel-item-active-p (doc item)
@@ -72,7 +74,7 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
     (:shape (eq (doc-shape doc) (second item)))
     (:hollow (doc-hollow-p doc))
     (:symmetry (member (second item) (doc-symmetry doc)))
-    ((:rotate :flip :label) nil)))
+    ((:rotate :flip :part :label) nil)))
 
 (defun panel-item-click (doc item)
   (ecase (first item)
@@ -82,6 +84,7 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
     (:symmetry (doc-toggle-symmetry doc (second item)))
     (:rotate (doc-rotate-selection doc (second item)))
     (:flip (doc-flip-selection doc (second item)))
+    (:part (doc-set-active-part doc (+ (doc-active-part doc) (second item))))
     (:label nil)))
 
 (defun mouse-over-panel-p ()
