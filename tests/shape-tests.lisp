@@ -155,6 +155,15 @@
     (is (= 9 (voxel-at doc 3 3 3)))
     (is (zerop (voxel-at doc 3 4 3)) "Pas la couche du dessus.")
     (voxelite::doc-undo doc)
+    ;; Flanc intérieur du cadre (le voxel (3 3 1), face +Z) : le plateau aussi.
+    (voxelite::pick-ray pick part matrix -0.5f0 3.5f0 0f0 0f0 0f0 -1f0)
+    (is (equal '(:voxel 3 3 1 1) (list (voxelite::pick-kind pick) (voxelite::pick-x pick)
+                                       (voxelite::pick-y pick) (voxelite::pick-z pick)
+                                       (voxelite::pick-nz pick))))
+    (voxelite::begin-stroke doc pick)
+    (is (= 25 (voxel-part-count part)))
+    (is (= 9 (voxel-at doc 3 3 3)))
+    (voxelite::doc-undo doc)
     ;; Sol au milieu d'un contour posé au sol : l'intérieur se remplit.
     (shape doc :box :erase 0 '(1 3 1) '(5 3 5))
     (frame doc 0)

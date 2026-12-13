@@ -130,8 +130,8 @@ toute la pièce. Renvoie une liste d'indices linéaires (X + W·(Z + D·Y))."
             (edit-voxel doc part action index cx cy cz)))))))
 
 ;;; Remplir une zone fermée (Poser + Remplir à la souris) : on vise le dessus
-;;; d'un cadre, ou le sol au milieu d'un contour, et c'est l'intérieur qui se
-;;; remplit, pas le plan entier.
+;;; ou le flanc d'un cadre, ou le sol au milieu d'un contour, et c'est
+;;; l'intérieur qui se remplit, pas le plan entier.
 
 (defun region-open-p (part region axis)
   "Vrai si une case de REGION (indices) touche le bord de sa couche (le bord de
@@ -173,9 +173,13 @@ voxels de même couleur reliés à lui. Renvoie une liste d'indices."
               result))))))
 
 (defun edit-fill-enclosed (doc part index x y z axis tx ty tz)
-  "Pose la couleur INDEX dans les zones de ENCLOSED-REGIONS. Renvoie le nombre
-de cases remplies (avant symétrie), 0 s'il n'y a pas de zone fermée."
-  (let ((region (enclosed-regions part x y z axis tx ty tz))
+  "Pose la couleur INDEX dans les zones de ENCLOSED-REGIONS, dans le plan
+perpendiculaire à AXIS (la normale de la face visée) ; s'il n'y en a pas, dans
+les autres plans, Y d'abord (viser le flanc intérieur d'un cadre remplit son
+plateau). Renvoie le nombre de cases remplies (avant symétrie), 0 s'il n'y a
+pas de zone fermée."
+  (let ((region (loop for a in (remove-duplicates (list axis 1 0 2) :from-end t)
+                      thereis (enclosed-regions part x y z a tx ty tz)))
         (w (voxel-part-width part)) (d (voxel-part-depth part)))
     (dolist (i region)
       (multiple-value-bind (rest cx) (floor i w)
