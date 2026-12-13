@@ -6,8 +6,9 @@
 ;;; résolution par le shader propre de game-kit ; les chunks sales du modèle
 ;;; sont remaillés avant chaque dessin.
 ;;;
-;;; Vue : clic droit glissé : tourner ; clic du milieu ou Maj + clic droit
-;;; glissé : déplacer ; molette : zoom ; F : cadrer ; Tab : vol libre (souris
+;;; Vue : clic droit glissé : tourner autour de l'axe vertical de l'origine ;
+;;; Espace / Maj + Espace : monter / descendre ; clic du milieu ou Maj + clic
+;;; droit glissé : déplacer ; molette : zoom ; F : cadrer (retour sur l'axe) ; Tab : vol libre (souris
 ;;; pour regarder, WASD/ZQSD, E monter, Q/A descendre, Maj vite), Tab ou Échap
 ;;; pour revenir.
 ;;; Édition : clic gauche (glisser : un trait) avec l'outil actif ; B poser,
@@ -36,7 +37,7 @@
 (defparameter *message-seconds* 4f0 "Durée d'affichage d'un message.")
 
 (defclass editor-scene (scene)
-  ((view :initform (make-view :target-y 6f0 :distance 40f0) :accessor scene-view)
+  ((view :initform (make-view :distance 40f0) :accessor scene-view)
    (target :initform (make-instance 'render-target) :reader scene-target)
    (grid-mesh :initform nil :accessor scene-grid-mesh)
    (document :initform (make-document :model (make-demo-model)) :accessor scene-document)
@@ -330,7 +331,7 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
         (doc-commit-floating doc))
       (when (key-pressed-p :key-escape) (doc-deselect doc)))))
 
-(defun update-orbit (scene)
+(defun update-orbit (scene dt)
   (let ((view (scene-view scene)))
     ;; Début et fin d'un glisser de la vue : la souris est capturée pendant le
     ;; glisser, pour tourner sans buter sur les bords de l'écran.
@@ -359,6 +360,10 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
     (update-pick scene)
     (update-editing scene)
     (update-shortcuts scene)
+    ;; Espace : monter la cible ; Maj + Espace : la descendre.
+    (when (key-down-p :key-space)
+      (view-raise view (* (if (shift-down-p) -1f0 1f0) *raise-speed* (view-distance view)
+                          (float dt 1f0))))
     (when (and (key-pressed-p :key-f) (not (command-down-p)))
       (frame-model scene))
     (when (and (key-pressed-p :key-tab) (not (scene-stroke scene)))
@@ -383,7 +388,7 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
       (setf (scene-message scene) nil)))
   (if (eq (view-mode (scene-view scene)) :fly)
       (update-fly scene dt)
-      (update-orbit scene)))
+      (update-orbit scene dt)))
 
 ;;; Dessin
 
@@ -486,7 +491,7 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
     (draw-text (if fly "Vol libre" "Orbite") 12 10 (text-size 24) :white)
     (draw-text (if fly
                    "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite"
-                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S/N")
+                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Espace/Maj+Espace : monter/descendre   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S/N")
                12 (- *window-height* size 10) size :lightgray)))
 
 (defmethod scene-exit ((scene editor-scene))

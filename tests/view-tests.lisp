@@ -50,17 +50,32 @@ direction du regard ne change pas."
     (view-fly view 1f0 0f0 0f0 0.5f0 10f0)  ; 5 voxels vers l'avant
     (let ((x (camera-x camera)) (y (camera-y camera)) (z (camera-z camera)))
       (is (eq :orbit (view-toggle-fly view)))
-      ;; La caméra reste où elle est ; la cible passe devant elle.
-      (is (= x (camera-x camera)))
-      (is (= y (camera-y camera)))
-      (is (= z (camera-z camera)))
-      (is (near-p 12f0 (camera-distance-to-target view))))))
+      ;; La caméra reste où elle est ; la cible revient sur l'axe, à sa hauteur.
+      (is (near-p x (camera-x camera)))
+      (is (near-p y (camera-y camera)))
+      (is (near-p z (camera-z camera)))
+      (is (= 0f0 (view-target-x view)))
+      (is (= 0f0 (view-target-z view)))
+      (is (near-p y (view-target-y view)))
+      (is (near-p (vec3-length x 0f0 z) (camera-distance-to-target view))))))
 
 (test frame-shows-the-box
   (let ((view (make-view)))
     (view-toggle-fly view)
+    (view-pan view 300 0)
+    (view-raise view 2f0)
     (view-frame view 0f0 0f0 0f0 8f0 4f0 8f0)
     (is (eq :orbit (view-mode view)))
-    (is (= 4f0 (view-target-x view)))
-    (is (= 2f0 (view-target-y view)))
-    (is (> (view-distance view) 6f0))))
+    (is (= 0f0 (view-target-x view)) "Retour sur l'axe de l'origine…")
+    (is (= 0f0 (view-target-z view)))
+    (is (near-p 2f0 (view-target-y view)) "… à la même hauteur.")
+    (is (> (view-distance view) 12f0))))
+
+(test raise-moves-the-camera-with-the-target
+  (let* ((view (make-view :distance 10f0))
+         (camera (voxelite::view-camera view))
+         (y (camera-y camera)))
+    (view-raise view 3f0)
+    (is (= 3f0 (view-target-y view)))
+    (is (near-p (+ y 3f0) (camera-y camera)))
+    (is (near-p 10f0 (camera-distance-to-target view)))))
