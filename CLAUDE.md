@@ -40,6 +40,7 @@
 - Les modèles (`voxel-model`, `voxel-part`, palette, maillage avec AO, pose, rendu) sont dans game-kit, `src/voxel-model.lisp` ; API dans son README, « Modèles en voxels ».
 - État : jalons 0 à 8 faits (8 : sculpture, finesse par pièce, pinceau Rond, Adoucir, Chanfreiner) ; pas de `.vox`.
 - Modèles d'essai du jalon 7 : `models/chevalier.vxl` (marche, attaque) et `models/coffre.vxl` (ouvrir) ; leurs `.glb` et la planche du chevalier sont dans `../rogue-dungeon-crawler/assets/` (scène d'essai, salle du sud-est).
+- `models/gobelin.vxl` : gobelin à la lance (finesse ×2), clips `idle`, `walk`, `attack`, `hurt`, `death` (les noms qu'attend rogue-dungeon-crawler) ; sa planche (`step` 2, `cell` 128) est `../rogue-dungeon-crawler/assets/sprites/gobelin-sprites.png`, ennemi du donjon.
 - Le système charge `src/export/*.lisp` comme fichiers à plat (`"export/png"`…) : `game_reload` ne voit pas les modules ASDF.
 - Blender est installé (`/Applications/Blender.app`) : `Blender -b --factory-startup --python script.py` pour vérifier un export.
 - Tester à la souris par `game_input` : donner position et bouton dans le même appel ; la souris réelle reprend la main dès qu'elle bouge.
