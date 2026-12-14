@@ -37,7 +37,7 @@
 ## Plan
 - `docs/implementation.md` : document d'implémentation (décisions, ce qui va dans game-kit, format, exports, outils MCP, jalons). Le lire avant d'ajouter un système.
 - Les modèles (`voxel-model`, `voxel-part`, palette, maillage avec AO, pose, rendu) sont dans game-kit, `src/voxel-model.lisp` ; API dans son README, « Modèles en voxels ».
-- État : jalons 0 à 7 faits. Prochain : jalon 8 (`.vox`).
+- État : jalons 0 à 7 faits. Prochain : jalon 8, sculpture (résolution par pièce, Subdiviser, pinceaux) ; pas de `.vox`.
 - Modèles d'essai du jalon 7 : `models/chevalier.vxl` (marche, attaque) et `models/coffre.vxl` (ouvrir) ; leurs `.glb` et la planche du chevalier sont dans `../rogue-dungeon-crawler/assets/` (scène d'essai, salle du sud-est).
 - Le système charge `src/export/*.lisp` comme fichiers à plat (`"export/png"`…) : `game_reload` ne voit pas les modules ASDF.
 - Blender est installé (`/Applications/Blender.app`) : `Blender -b --factory-startup --python script.py` pour vérifier un export.

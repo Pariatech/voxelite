@@ -1,6 +1,6 @@
 # Document d'implémentation
 
-Voxelite : éditeur de modèles en voxels, en Common Lisp (SBCL, raylib, game-kit), modifiable à chaud par MCP. Les modèles servent d'assets aux jeux game-kit, s'exportent en OBJ/glTF, `.vox` et planches de sprites, et s'animent par pièces articulées.
+Voxelite : éditeur de modèles en voxels, en Common Lisp (SBCL, raylib, game-kit), modifiable à chaud par MCP. Les modèles servent d'assets aux jeux game-kit, s'exportent en OBJ/glTF et planches de sprites, et s'animent par pièces articulées.
 
 ## 1. Décisions prises
 
@@ -16,7 +16,7 @@ Voxelite : éditeur de modèles en voxels, en Common Lisp (SBCL, raylib, game-ki
 | Format natif | S-expressions (`.vxl`), voxels en suites RLE par rangée, lues par `read` avec `*read-eval*` à `nil`. |
 | Chargeur pour les jeux | Module `voxel-model` dans game-kit, partagé par l'éditeur et les jeux. |
 | Interface | Widgets immédiats maison, sans allocation, sur `draw.lisp`. |
-| Ordre des exports | OBJ puis glTF, ensuite planches de sprites, puis `.vox`. |
+| Ordre des exports | OBJ puis glTF, ensuite planches de sprites. Pas de `.vox` (MagicaVoxel) : abandonné, l'utilisateur n'en veut pas. |
 | MCP | Outils `voxel_*` : Claude lit et sculpte les modèles avec l'utilisateur. Port **7781**. |
 
 ## 2. Principes
@@ -77,7 +77,7 @@ voxelite/
     panels.lisp          ; palette, outils, pièces (arbre), propriétés, timeline
     viewport.lisp        ; rendu 3D : modèle, grille au sol, boîte de la pièce, aperçu, gizmo pivot
     editor-scene.lisp    ; scène principale, raccourcis
-    export/ obj.lisp gltf.lisp sprites.lisp vox.lisp
+    export/ obj.lisp gltf.lisp sprites.lisp
     mcp-tools.lisp       ; outils voxel_*
     main.lisp            ; *state*, main
   tests/                 ; sans fenêtre
@@ -116,7 +116,6 @@ Lecture par `read` sous `with-standard-io-syntax`, `*read-eval*` à `nil`, packa
 1. **OBJ** (+ MTL, texture palette 256 × 1) : une pièce par `o`, en pose de repos. Maillage glouton (greedy) pour réduire les faces, sans AO.
 2. **glTF 2.0** (`.glb`) : un nœud par pièce, hiérarchie et pivots conservés, clips exportés en animations (translation, rotation, interpolation linéaire). Couleurs par sommet ou texture palette.
 3. **Planches de sprites** : rendu hors écran du modèle sous N directions (5 dessinées + 3 en miroir, la convention de `sprite-sheet.lisp` de rogue-dungeon-crawler) × images des clips, dans une planche PNG ; taille de cellule, pas entre images, angle de caméra et avant du modèle réglables. PNG non compressé (stocké) : à compresser plus tard si les planches deviennent lourdes.
-4. **`.vox`** (MagicaVoxel) : import et export ; pièces en `nTRN`/`nSHP` ; pivots et clips perdus à l'export (avertissement).
 
 ## 8. Outils MCP
 
@@ -145,7 +144,7 @@ Chaque outil passe par `call-in-main-thread` et par les commandes du §2.4 : une
 5. ✅ **Export OBJ puis glTF** (pose de repos). Couleurs par une texture palette 256 × 1 (aussi pour glTF, plutôt que des couleurs par sommet : lue partout). Nœuds glTF à l'origine du pivot : translation = décalage + pivot − pivot du parent, sommets − pivot.
 6. ✅ **Animation** : clips, timeline, images clés, lecture ; export glTF des animations ; `voxel_keyframe`. Une clé donne la rotation de la pièce autour de son pivot (elle remplace celle de repos) et un déplacement ajouté au décalage ; l'éditeur compte en images (24 par seconde). Mode Animer (T) : la vue montre la pose, clic sur une pièce pour l'activer, flèches pour la tourner (une clé posée à l'image courante). glTF : deux canaux par pièce animée, clés complétées en 0 et à la fin, boucle dans `extras` ; vérifié dans Blender. Ensuite : gizmo à poignées (anneaux pour tourner, flèches pour déplacer, autour du pivot, aux axes du parent ; crans de 15° et d'un voxel, Maj : libre ; Échap annule ; en mode Animer il pose une clé, au repos avec l'outil Pivot il règle rotation et décalage de repos) et interpolation par clé (droite, douce, palier ; glTF : clés gardées en LINEAR ou STEP, sinon échantillonnées à chaque image).
 7. ✅ **Planches de sprites** et chargement d'un modèle dans rogue-dungeon-crawler (validation du module game-kit en conditions réelles). Planches : `export/sprites.lisp`, rendu hors écran par le shader propre (fond transparent, `read-render-target-rgba` de game-kit), vue orthographique de face (ou `pitch`), lumière fixe par rapport à la caméra, cadrage commun à toutes les cases ; description `.lisp` lue par `read-sprite-sheet-description` de rogue-dungeon-crawler. Chargement dans le jeu : **en glTF, pas en `.vxl`** (choix de l'utilisateur : un format standard) ; game-kit a un lecteur glTF général (`gltf.lisp` : `.glb` et `.gltf`, hiérarchie, couleur de base, animations LINEAR / STEP / CUBICSPLINE, pose sans allocation, dessin par le shader PS1 ou propre). La scène d'essai du jeu montre un coffre et un chevalier en glTF et le même chevalier en planche de sprites.
-8. **`.vox`** import et export.
+8. **Sculpture** (idée de l'utilisateur, plan à écrire et à faire relire) : ébaucher en gros blocs, puis subdiviser (×2, ×4, ×8) pour sculpter et ajouter du détail. Piste retenue : une taille de voxel par pièce (« Subdiviser » coupe chaque bloc en 2³, 4³ ou 8³ de même couleur ; un détail fin va dans une pièce enfant plus fine), puis des pinceaux de sculpture (creuser / ajouter au pinceau rond, adoucir, chanfreiner). Écartée pour l'instant : la subdivision bloc par bloc (octree : tout le stockage, le maillage et les outils à refaire, jonctions en T entre tailles).
 
 ### À faire plus tard (animation)
 
@@ -161,7 +160,7 @@ Proposé, pas encore fait, à peu près du plus utile au moins urgent :
 
 ## 10. Tests
 
-Sans fenêtre (`sbcl --non-interactive --load scripts/test.lisp`) : quaternions et slerp ; aller-retour `.vxl` ; chaque commande d'édition et son annulation (contenu identique après annuler) ; symétrie ; rotation et retournement de sélection ; remplissage ; nombre de faces et valeurs d'AO d'un maillage connu ; pose d'une hiérarchie ; validité structurelle des exports OBJ et glTF (relecture du JSON, tailles des tampons) ; aller-retour `.vox` ; absence d'allocation du survol et de l'évaluation de pose (`sb-ext:get-bytes-consed`).
+Sans fenêtre (`sbcl --non-interactive --load scripts/test.lisp`) : quaternions et slerp ; aller-retour `.vxl` ; chaque commande d'édition et son annulation (contenu identique après annuler) ; symétrie ; rotation et retournement de sélection ; remplissage ; nombre de faces et valeurs d'AO d'un maillage connu ; pose d'une hiérarchie ; validité structurelle des exports OBJ et glTF (relecture du JSON, tailles des tampons) ; absence d'allocation du survol et de l'évaluation de pose (`sb-ext:get-bytes-consed`).
 
 ## 11. Risques et questions ouvertes
 
