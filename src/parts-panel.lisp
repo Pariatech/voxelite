@@ -32,23 +32,23 @@
   "Section Animation, sous la pièce active.")
 
 (defun mouse-over-parts-panel-p ()
-  (< (mouse-x) *parts-panel-width*))
+  (< (mouse-x) (parts-panel-width)))
 
 (defun parts-panel-layout (model)
   "Positions du panneau des pièces : valeurs multiples x y-titre y-arbre
 hauteur-ligne lignes-affichées y-boutons y-infos largeur taille-texte
 y-animation (titre de la section, ses boutons dessous)."
-  (let* ((x *panel-padding*)
+  (let* ((x (panel-padding))
          (size (max 12 (text-size 30)))
          (button (+ size 12))
-         (y-title *panel-padding*)
+         (y-title (panel-padding))
          (y-tree (+ y-title size 14))
          (rows (min *parts-tree-rows* (voxel-model-part-count model)))
          (y-buttons (+ y-tree (* (1+ rows) (+ button 2)) 10))
          (y-info (+ y-buttons (* (length *parts-panel-rows*) (+ button 4)) 10))
          (y-anim (+ y-info (* 5 (+ size 8)) 10)))
     (values x y-title y-tree button rows y-buttons y-info
-            (- *parts-panel-width* (* 2 *panel-padding*)) size y-anim)))
+            (- (parts-panel-width) (* 2 (panel-padding))) size y-anim)))
 
 (defun tree-first-row (doc rows)
   "Première pièce affichée : l'arbre défile pour garder la pièce active visible."
@@ -117,7 +117,7 @@ renvoie la largeur. Sans allocation."
          (mx (mouse-x)) (my (mouse-y)))
     (multiple-value-bind (x y-title y-tree button rows y-buttons y-info width size y-anim)
         (parts-panel-layout model)
-      (draw-rectangle 0 0 *parts-panel-width* *window-height* '(30 32 38))
+      (draw-rectangle 0 0 (parts-panel-width) *window-height* '(30 32 38))
       (draw-text "Pièces" x y-title size :white)
       ;; L'arbre.
       (let ((first (tree-first-row doc rows))
@@ -125,7 +125,7 @@ renvoie la largeur. Sans allocation."
         (loop for i from first below (+ first rows)
               for y from y-tree by (+ button 2)
               for part = (voxel-model-part model i)
-              for indent = (* *tree-indent* (part-depth model i))
+              for indent = (* (ui *tree-indent*) (part-depth model i))
               for hover = (point-in-rect-p mx my x y width button)
               do (draw-rectangle x y width button
                                  (cond ((= i (doc-active-part doc)) '(70 110 180))
@@ -170,4 +170,4 @@ renvoie la largeur. Sans allocation."
         (let ((r (float (voxel-part-resolution part) 1f0)))
           (draw-triple "En blocs " (/ (voxel-part-width part) r) (/ (voxel-part-height part) r)
                        (/ (voxel-part-depth part) r) buffers x (+ y-info (* 3 line)) size))
-        (draw-text "Alt + flèches, Page : déplacer" x (+ y-info (* 4 line)) size :gray)))))
+        (draw-text "Alt + flèches : déplacer" x (+ y-info (* 4 line)) size :gray)))))

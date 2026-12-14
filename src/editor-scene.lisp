@@ -296,7 +296,7 @@ note la poignée sous la souris. Sans allocation."
   (let* ((size (max 12 (text-size 30)))
          (hud (text-size 20))
          (height (+ size 8))
-         (x (+ *parts-panel-width* 16))
+         (x (+ (parts-panel-width) 16))
          (width (- (panel-x) x 16))
          (y (- *window-height* hud 20 height)))
     (values x y width height size)))
@@ -769,16 +769,16 @@ sinon le repos. Sans allocation."
 (defun draw-hud (scene)
   (let ((size (text-size 20))
         (fly (eq (view-mode (scene-view scene)) :fly)))
-    (draw-text (if fly "Vol libre" "Orbite") (+ *parts-panel-width* 12) 10 (text-size 24) :white)
+    (draw-text (if fly "Vol libre" "Orbite") (+ (parts-panel-width) 12) 10 (text-size 24) :white)
     (when (doc-animating-p (scene-document scene))
-      (draw-text "Animation" (+ *parts-panel-width* 12) (+ 14 (text-size 24)) (text-size 24) :yellow))
+      (draw-text "Animation" (+ (parts-panel-width) 12) (+ 14 (text-size 24)) (text-size 24) :yellow))
     (draw-text (cond (fly
                    "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite")
                      ((doc-animating-p (scene-document scene))
                       "Clic : piece / timeline   Fleches : tourner (Maj : 5)   Alt+fleches : deplacer   K : cle   Maj+K : retirer   I : courbe   , . : image (Maj : cle)   Entree : lecture   T : repos   Ctrl+Z/S/E")
                      (t
                    "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Espace/Maj+Espace : monter/descendre   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   T : animer   Ctrl+Z/S/N/E"))
-               (+ *parts-panel-width* 12) (- *window-height* size 10) size :lightgray)))
+               (+ (parts-panel-width) 12) (- *window-height* size 10) size :lightgray)))
 
 (defun draw-timeline (scene)
   "La timeline du clip actif, en bas de la vue : une graduation par image (une

@@ -4,9 +4,25 @@
 ;;; historique, dernier message. PANEL-LAYOUT donne les positions ; le dessin
 ;;; (DRAW-PANEL) et les clics (PANEL-CLICK) l'utilisent tous les deux.
 
+;;; Tailles des panneaux, en points pour une fenêtre de 1080 points de haut
+;;; (texte de 15) : elles suivent la taille du texte (TEXT-SIZE), comme la police.
 (defparameter *panel-width* 248)
 (defparameter *panel-padding* 12)
-(defparameter *parts-panel-width* 232 "Largeur du panneau des pièces, à gauche.")
+(defparameter *parts-panel-width* 248 "Largeur du panneau des pièces, à gauche.")
+
+(defun ui-scale ()
+  "Échelle de l'interface : la taille du texte des panneaux sur celle de référence (15)."
+  (/ (float (max 12 (text-size 30)) 1f0) 15f0))
+
+(declaim (inline ui))
+(defun ui (points)
+  "POINTS (mesurés à l'échelle 1) à l'échelle de l'interface."
+  (round (* points (ui-scale))))
+
+(defun panel-width () (ui *panel-width*))
+(defun panel-padding () (ui *panel-padding*))
+(defun parts-panel-width () (ui *parts-panel-width*))
+
 ;; Rangées de boutons du panneau : chaque élément est (:tool action),
 ;; (:shape forme), (:hollow), (:symmetry axe), (:rotate axe), (:flip axe),
 ;; (:part ±1 : pièce précédente, suivante), (:brush ±1), (:brush-size : la
@@ -31,20 +47,20 @@
     ((:label "Retourner") (:flip 0) (:flip 1) (:flip 2))
     ((:label "Pinceau") (:brush -1) (:brush-size) (:brush 1))))
 
-(defun panel-x () (- *window-width* *panel-width*))
+(defun panel-x () (- *window-width* (panel-width)))
 
 (defun panel-swatch-size ()
-  (floor (- *panel-width* (* 2 *panel-padding*)) 16))
+  (floor (- (panel-width) (* 2 (panel-padding))) 16))
 
 (defun panel-layout ()
   "Positions du panneau, en points : valeurs multiples
 x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
-  (let* ((x (+ (panel-x) *panel-padding*))
+  (let* ((x (+ (panel-x) (panel-padding)))
          (size (max 12 (text-size 30)))
          (button (+ size 12))
-         (y-title *panel-padding*)
+         (y-title (panel-padding))
          (y-tools (+ y-title size 14))
-         (y-palette (+ y-tools (* (length *panel-rows*) (+ button 4)) 26))
+         (y-palette (+ y-tools (* (length *panel-rows*) (+ button 4)) size 12))
          (swatch (panel-swatch-size))
          (y-info (+ y-palette (* 16 swatch) 14)))
     (values x y-title y-tools button y-palette swatch y-info size)))
@@ -77,7 +93,7 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
     `(multiple-value-bind (,x y-title ,y ,button) (panel-layout)
        (declare (ignore y-title))
        (do-button-rows (,item ,bx ,by ,bw ,bh)
-           (*panel-rows* ,x ,y (- *panel-width* (* 2 *panel-padding*)) ,button)
+           (*panel-rows* ,x ,y (- (panel-width) (* 2 (panel-padding))) ,button)
          ,@body))))
 
 (defun panel-item-label (doc item)
@@ -176,7 +192,7 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
 
 (defun mouse-over-panel-p ()
   "Vrai au-dessus d'un des deux panneaux (outils à droite, pièces à gauche)."
-  (or (>= (mouse-x) (panel-x)) (< (mouse-x) *parts-panel-width*)))
+  (or (>= (mouse-x) (panel-x)) (< (mouse-x) (parts-panel-width))))
 
 (defun panel-click (doc mx my)
   "Clic gauche en (MX MY) sur le panneau : bouton ou couleur. Renvoie vrai si
@@ -208,7 +224,7 @@ le clic a servi."
     (multiple-value-bind (x y-title y-tools button y-palette swatch y-info size) (panel-layout)
       (declare (ignore y-tools button))
       (let ((mx (mouse-x)) (my (mouse-y)))
-        (draw-rectangle (panel-x) 0 *panel-width* *window-height* '(30 32 38))
+        (draw-rectangle (panel-x) 0 (panel-width) *window-height* '(30 32 38))
         ;; Fichier.
         (let ((w (draw-label (doc-title doc) x y-title size :white)))
           (when (doc-modified-p doc)
