@@ -5,7 +5,7 @@
 ;;; rotations (pose de repos, puis animation) tournent autour du pivot :
 ;;; - translation du nœud = décalage + pivot − pivot du parent ;
 ;;; - rotation du nœud = rotation de repos ;
-;;; - sommets du maillage = coordonnées de la pièce − pivot.
+;;; - sommets du maillage = coordonnées de la pièce (en blocs : voxel / finesse) − pivot.
 ;;; On retrouve ainsi le placement de game-kit : R·(P − pivot) + pivot + décalage.
 ;;; Un maillage glouton par pièce non vide, une matière dont la couleur de base
 ;;; est la texture palette (256 × 1, filtrage au plus proche), dans le fichier.
@@ -80,6 +80,7 @@ et une liste de (temps dx dy dz qx qy qz qw)."
 positions, normales, coordonnées de texture (listes à plat), indices, et les
 bornes des positions (min max, listes de 3)."
   (let ((px (voxel-part-pivot-x part)) (py (voxel-part-pivot-y part)) (pz (voxel-part-pivot-z part))
+        (k (/ 1f0 (voxel-part-resolution part)))  ; voxels → blocs
         (positions '()) (normals '()) (uvs '()) (indices '())
         (lo (list most-positive-single-float most-positive-single-float most-positive-single-float))
         (hi (list most-negative-single-float most-negative-single-float most-negative-single-float))
@@ -89,7 +90,8 @@ bornes des positions (min max, listes de 3)."
             for polygon in (quad-polygons quads)
             for count = (length polygon)
             do (dolist (c (if (= count 4) polygon (append polygon (list (polygon-center polygon)))))
-                 (let ((p (list (* scale (- (first c) px)) (* scale (- (second c) py)) (* scale (- (third c) pz)))))
+                 (let ((p (list (* scale (- (* k (first c)) px)) (* scale (- (* k (second c)) py))
+                                (* scale (- (* k (third c)) pz)))))
                    (setf lo (mapcar #'min lo p) hi (mapcar #'max hi p))
                    (push p positions))
                  (push (list (quad-nx q) (quad-ny q) (quad-nz q)) normals)

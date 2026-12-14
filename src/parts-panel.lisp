@@ -16,6 +16,7 @@
     ((:label "Largeur") (:size 0 -1) (:size-value 0) (:size 0 1))
     ((:label "Hauteur") (:size 1 -1) (:size-value 1) (:size 1 1))
     ((:label "Profondeur") (:size 2 -1) (:size-value 2) (:size 2 1))
+    ((:label "Finesse") (:resolution 1) (:resolution 2) (:resolution 4) (:resolution 8))
     ((:shape :pivot))))
 
 (defparameter *anim-panel-rows*
@@ -78,17 +79,26 @@ y-animation (titre de la section, ses boutons dessous)."
           (panel-item-click doc item)
           (return-from parts-panel-click t))))))
 
+(defparameter *digit-labels* #("0" "1" "2" "3" "4" "5" "6" "7" "8" "9"))
+
 (defun draw-half (value buffer x y size color)
-  "Écrit VALUE arrondi à la demi-unité (12, -3.5…) ; renvoie la largeur."
-  (let* ((twice (round (* 2 value)))
+  "Écrit VALUE arrondi au millième, sans zéros inutiles (12, -3.5, 0.0625…) ;
+renvoie la largeur. Sans allocation."
+  (let* ((scaled (round (* 10000 value)))
+         (whole (truncate (abs scaled) 10000))
+         (fraction (mod (abs scaled) 10000))
          (width 0))
-    (when (and (minusp twice) (oddp twice))
+    (when (minusp scaled)
       ;; -0.5 : le signe ne viendrait pas de la partie entière.
       (incf width (draw-label "-" x y size color)))
-    (incf width (draw-number (if (oddp twice) (truncate (abs twice) 2) (/ twice 2))
-                             buffer (+ x width) y size color))
-    (when (oddp twice)
-      (incf width (draw-label ".5" (+ x width) y size color)))
+    (incf width (draw-number whole buffer (+ x width) y size color))
+    (unless (zerop fraction)
+      (incf width (draw-label "." (+ x width) y size color))
+      (loop for unit = 1000 then (floor unit 10)
+            while (and (plusp unit) (plusp fraction))
+            do (multiple-value-bind (digit rest) (floor fraction unit)
+                 (incf width (draw-label (svref *digit-labels* digit) (+ x width) y size color))
+                 (setf fraction rest))))
     width))
 
 (defun draw-triple (label a b c buffers x y size)
@@ -157,5 +167,7 @@ y-animation (titre de la section, ses boutons dessous)."
                      (voxel-part-offset-z part) buffers x (+ y-info line) size)
         (draw-triple "Pivot " (voxel-part-pivot-x part) (voxel-part-pivot-y part)
                      (voxel-part-pivot-z part) buffers x (+ y-info (* 2 line)) size)
-        (draw-text "Alt + flèches : déplacer" x (+ y-info (* 3 line)) size :gray)
-        (draw-text "Alt + Page : monter" x (+ y-info (* 4 line)) size :gray)))))
+        (let ((r (float (voxel-part-resolution part) 1f0)))
+          (draw-triple "En blocs " (/ (voxel-part-width part) r) (/ (voxel-part-height part) r)
+                       (/ (voxel-part-depth part) r) buffers x (+ y-info (* 3 line)) size))
+        (draw-text "Alt + flèches, Page : déplacer" x (+ y-info (* 4 line)) size :gray)))))

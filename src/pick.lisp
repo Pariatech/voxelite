@@ -32,8 +32,11 @@
           (+ (pick-z pick) (pick-nz pick))))
 
 (defun ray-to-part (pick part-matrix ox oy oz dx dy dz)
-  "Le rayon (O, D) du repère du modèle dans celui de la pièce."
-  (let ((inverse (mat4-rigid-inverse! (pick-inverse pick) part-matrix)))
+  "Le rayon (O, D) du repère du modèle dans celui des voxels de la pièce
+(PART-MATRIX : voxel-pose-matrix, avec l'échelle de sa finesse). D garde le
+paramètre du modèle : les distances touchées restent comparables d'une pièce
+à l'autre."
+  (let ((inverse (mat4-similarity-inverse! (pick-inverse pick) part-matrix)))
     (multiple-value-bind (px py pz) (mat4-transform-point inverse ox oy oz)
       (multiple-value-bind (qx qy qz) (mat4-transform-point inverse (+ ox dx) (+ oy dy) (+ oz dz))
         (values px py pz (- qx px) (- qy py) (- qz pz))))))

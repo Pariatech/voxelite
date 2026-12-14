@@ -101,11 +101,13 @@ devant la face visée pour poser, le voxel visé sinon."
       (pick-target pick)
       (values (pick-x pick) (pick-y pick) (pick-z pick))))
 
-(defun face-center (pick)
-  "Centre de la face visée par PICK, dans le repère de la pièce."
-  (values (+ (pick-x pick) 0.5f0 (* 0.5f0 (pick-nx pick)))
-          (+ (pick-y pick) 0.5f0 (* 0.5f0 (pick-ny pick)))
-          (+ (pick-z pick) 0.5f0 (* 0.5f0 (pick-nz pick)))))
+(defun face-center (pick &optional (resolution 1))
+  "Centre de la face visée par PICK, dans le repère de la pièce : en blocs
+pour une pièce de finesse RESOLUTION (en voxels pour 1)."
+  (let ((k (/ 1f0 resolution)))
+    (values (* k (+ (pick-x pick) 0.5f0 (* 0.5f0 (pick-nx pick))))
+            (* k (+ (pick-y pick) 0.5f0 (* 0.5f0 (pick-ny pick))))
+            (* k (+ (pick-z pick) 0.5f0 (* 0.5f0 (pick-nz pick)))))))
 
 (defun begin-stroke (doc pick)
   "Commence un trait de l'outil et de la forme du document là où vise PICK.
@@ -117,7 +119,8 @@ Renvoie le trait (ou NIL : rien à faire, ou remplissage déjà fait)."
       (doc-deselect doc))
     (when (eq shape :pivot)
       (when (pick-kind pick)
-        (multiple-value-call #'doc-set-part-pivot doc (doc-active-part doc) (face-center pick)))
+        (multiple-value-call #'doc-set-part-pivot doc (doc-active-part doc)
+          (face-center pick (voxel-part-resolution part))))
       (return-from begin-stroke nil))
     (when (and (pick-kind pick) (or (eq tool :place) (eq shape :select) (eq (pick-kind pick) :voxel)))
       (let ((axis (normal-axis (pick-nx pick) (pick-ny pick) (pick-nz pick))))

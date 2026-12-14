@@ -48,6 +48,7 @@
         "name" (voxel-part-name part)
         "parent" (let ((p (voxel-part-parent part))) (if (minusp p) nil p))
         "size" (list (voxel-part-width part) (voxel-part-height part) (voxel-part-depth part))
+        "resolution" (voxel-part-resolution part)
         "pivot" (list (voxel-part-pivot-x part) (voxel-part-pivot-y part) (voxel-part-pivot-z part))
         "offset" (list (voxel-part-offset-x part) (voxel-part-offset-y part) (voxel-part-offset-z part))
         "rotation" (coerce (voxel-part-rotation part) 'list)
@@ -409,15 +410,16 @@ rien. Renvoie la sélection en JSON."
              :required t :enum ("create" "delete" "set" "resize" "activate" "show" "hide" "isolate"))
      (part "part" "string" "Pièce visée : nom ou index. Par défaut, la pièce active. Pour create : ignoré.")
      (name "name" "string" "create : nom (unique) ; set : nouveau nom.")
-     (size "size" "array" "create, resize : [w, h, d], de 1 à 256.")
+     (size "size" "array" "create, resize : [w, h, d] en voxels de la pièce, de 1 à 256.")
+     (resolution "resolution" "integer" "create, set : finesse, voxels par bloc (1, 2, 4 ou 8). À set : Subdiviser (plus fine, la forme est gardée, chaque voxel devient k³ voxels) ou Simplifier (moins fine : une cellule garde la couleur la plus présente si elle est au moins à moitié pleine). La taille en voxels suit ; 256 voxels par axe au plus. Par défaut à create : celle du parent.")
      (parent "parent" "string" "create, set : pièce parente (nom ou index) ; \"\" pour une racine. Changer de parent garde le pivot à sa place dans le monde.")
-     (offset "offset" "array" "create, set : [x, y, z], décalage dans le repère du parent (voxels). Par défaut à create : une racine est centrée sur l'origine au sol, un enfant est au coin de son parent.")
-     (pivot "pivot" "array" "set : [x, y, z] du pivot, en voxels de la pièce (la pièce ne bouge pas). Une articulation se met souvent au centre d'une face : 0.5 près.")
+     (offset "offset" "array" "create, set : [x, y, z], décalage dans le repère du parent (en blocs). Par défaut à create : une racine est centrée sur l'origine au sol, un enfant est au coin de son parent.")
+     (pivot "pivot" "array" "set : [x, y, z] du pivot, en blocs depuis le coin de la pièce (la pièce ne bouge pas ; à la finesse 1, un bloc = un voxel). Une articulation se met souvent au centre d'une face.")
      (rotation "rotation" "array" "set : rotation de repos autour du pivot : [x, y, z] en degrés (appliqués X, puis Y, puis Z) ou [x, y, z, w] (quaternion).")
      (anchor "anchor" "array" "resize : par axe, le côté qui reste en place : \"low\", \"center\" ou \"high\" (par défaut [\"center\", \"low\", \"center\"]). Le contenu ne bouge pas dans le monde."))
     "Crée, règle, redimensionne ou supprime une pièce du modèle. Une pièce est
-placée dans son parent : le point P de la pièce va en R·(P − pivot) + pivot +
-offset. Chaque changement est une entrée d'historique (set en fait une par
+placée dans son parent : le point P de la pièce (en blocs : voxel / finesse)
+va en R·(P − pivot) + pivot + offset. Chaque changement est une entrée d'historique (set en fait une par
 propriété). Renvoie la pièce en JSON (voir voxel_info)."
   (in-editor (scene doc)
     (when (and (doc-edit doc) (not (doc-floating doc)))
@@ -430,7 +432,7 @@ propriété). Renvoie la pièce en JSON (voir voxel_info)."
                 (let ((size (if size (parse-point size "size") *new-part-size*)))
                   (unless (every (lambda (n) (<= 1 n +voxel-max-size+)) size)
                     (error "Taille ~s hors de 1 à ~d." size +voxel-max-size+))
-                  (doc-add-part doc :name name :size size :parent parent-index
+                  (doc-add-part doc :name name :size size :parent parent-index :resolution resolution
                                     :offset (and offset (parse-numbers offset "offset" 3)))))
                ((string= action "delete")
                 (let ((i (part-index doc (part-designator part))))
@@ -464,6 +466,8 @@ propriété). Renvoie la pièce en JSON (voir voxel_info)."
                 (let ((i (part-index doc (part-designator part))))
                   (when parent
                     (setf i (doc-set-part-parent doc i parent-index)))
+                  (when resolution
+                    (doc-set-part-resolution doc i resolution))
                   (when pivot
                     (apply #'doc-set-part-pivot doc i (parse-numbers pivot "pivot" 3)))
                   (when offset

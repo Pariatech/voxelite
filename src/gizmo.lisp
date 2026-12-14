@@ -289,7 +289,9 @@ Crans de *GIZMO-SNAP-DEGREES* et d'un voxel, sauf FREE."
         (let ((s (axis-param gizmo axis ox oy oz dx dy dz)))
           (when s
             (let* ((distance (- s (drag-start drag)))
-                   (distance (if free distance (fround distance)))
+                   ;; Crans d'un voxel de la pièce (1/finesse de bloc).
+                   (r (float (voxel-part-resolution (doc-part doc)) 1f0))
+                   (distance (if free distance (/ (fround (* r distance)) r)))
                    (offset (copy-list (drag-offset drag))))
               (setf (drag-amount drag) (float distance 1f0))
               (incf (nth axis offset) distance)

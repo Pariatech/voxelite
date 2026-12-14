@@ -6,7 +6,11 @@
 
 (defparameter *cursor-thickness* 0.06f0)
 (defparameter *cursor-grow* 0.02f0 "Le curseur déborde un peu de la case, pour rester visible.")
-(defparameter *outline-thickness* 0.08f0 "Épaisseur du contour de la pièce active.")
+(defparameter *outline-thickness* 0.08f0 "Épaisseur du contour de la pièce active, en blocs.")
+(declaim (type single-float *line-scale*))
+(defparameter *line-scale* 1f0
+  "Voxels par bloc de la pièce active : les traits construits dans le repère de
+ses voxels (curseur, contour, sélection) gardent leur épaisseur en blocs.")
 
 (defun box-quads (builder x0 y0 z0 x1 y1 z1 r g b)
   "Les six faces de la boîte (X0 Y0 Z0)–(X1 Y1 Z1), tournées vers l'extérieur."
@@ -37,24 +41,24 @@ allocation."
 
 (defun build-cursor (builder x y z r g b)
   "Les arêtes de la case (X Y Z) (entiers), un peu agrandie, couleur R G B."
-  (let ((grow *cursor-grow*))
+  (let ((grow (* *line-scale* *cursor-grow*)))
     (build-box-edges builder (- (float x 1f0) grow) (- (float y 1f0) grow) (- (float z 1f0) grow)
                      (+ (float x 1f0) 1f0 grow) (+ (float y 1f0) 1f0 grow) (+ (float z 1f0) 1f0 grow)
-                     *cursor-thickness* r g b)))
+                     (* *line-scale* *cursor-thickness*) r g b)))
 
 (defun build-cursor-box (builder x0 y0 z0 x1 y1 z1 r g b)
   "Les arêtes des cases (X0 Y0 Z0) à (X1 Y1 Z1) (entiers, bornes comprises),
 un peu agrandies, couleur R G B."
-  (let ((grow *cursor-grow*))
+  (let ((grow (* *line-scale* *cursor-grow*)))
     (build-box-edges builder (- (float x0 1f0) grow) (- (float y0 1f0) grow) (- (float z0 1f0) grow)
                      (+ (float x1 1f0) 1f0 grow) (+ (float y1 1f0) 1f0 grow) (+ (float z1 1f0) 1f0 grow)
-                     *cursor-thickness* r g b)))
+                     (* *line-scale* *cursor-thickness*) r g b)))
 
 (defun build-part-outline (builder part)
   "Les arêtes de la boîte de PART, dans son repère."
   (build-box-edges builder 0f0 0f0 0f0 (float (voxel-part-width part) 1f0)
                    (float (voxel-part-height part) 1f0) (float (voxel-part-depth part) 1f0)
-                   *outline-thickness* 0.45f0 0.47f0 0.52f0))
+                   (* *line-scale* *outline-thickness*) 0.45f0 0.47f0 0.52f0))
 
 (defparameter *gizmo-thickness* 0.14f0)
 

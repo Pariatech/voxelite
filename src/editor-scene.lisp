@@ -228,9 +228,9 @@ note la poignée sous la souris. Sans allocation."
                   (parent (voxel-part-parent part))
                   (camera (view-camera (scene-view scene))))
              (multiple-value-bind (wx wy wz)
-                 (mat4-transform-point (voxel-pose-matrix pose index) (voxel-part-pivot-x part)
+                 (mat4-transform-point (voxel-pose-frame pose index) (voxel-part-pivot-x part)
                                        (voxel-part-pivot-y part) (voxel-part-pivot-z part))
-               (gizmo-place gizmo (if (minusp parent) nil (voxel-pose-matrix pose parent)) wx wy wz
+               (gizmo-place gizmo (if (minusp parent) nil (voxel-pose-frame pose parent)) wx wy wz
                             (* *gizmo-screen-size*
                                (max 1f0 (vec3-length (- (camera-x camera) wx) (- (camera-y camera) wy)
                                                      (- (camera-z camera) wz))))))
@@ -433,7 +433,7 @@ note la poignée sous la souris. Sans allocation."
                   (say scene "Pas de clé ici pour ~a." (voxel-part-name (doc-part doc))))
                 (doc-set-key doc (doc-active-part doc) (doc-frame doc))))
           (if (alt-down-p)
-              (let ((step (if (shift-down-p) 8 1)))
+              (let ((step (part-step doc)))
                 (multiple-value-bind (fx fz rx rz) (view-axes (scene-view scene))
                   (flet ((move (dx dy dz) (doc-key-move doc (* step dx) (* step dy) (* step dz))))
                     (when (key-pressed-p :key-up :repeat t) (move fx 0 fz))
@@ -512,11 +512,19 @@ le sol : valeurs FX FZ RX RZ (chacun -1, 0 ou 1)."
         (let ((s (if (plusp fx) 1 -1))) (values s 0 0 s))
         (let ((s (if (plusp fz) 1 -1))) (values 0 s (- s) 0)))))
 
+(defun part-step (doc)
+  "Pas d'Alt + flèches, en blocs : un voxel de la pièce active ; Maj : un bloc,
+ou 8 blocs pour une pièce de finesse 1."
+  (let ((r (voxel-part-resolution (doc-part doc))))
+    (cond ((not (shift-down-p)) (/ 1f0 r))
+          ((= r 1) 8)
+          (t 1))))
+
 (defun update-part-keys (scene)
   "Alt + flèches (selon la vue), Alt + Page haut/bas : déplacer la pièce active
-(Maj : × 8)."
-  (let ((doc (scene-document scene))
-        (step (if (shift-down-p) 8 1)))
+d'un voxel (Maj : d'un bloc, ou de 8 si elle est à la finesse 1)."
+  (let* ((doc (scene-document scene))
+         (step (part-step doc)))
     (multiple-value-bind (fx fz rx rz) (view-axes (scene-view scene))
       (flet ((move (dx dy dz)
                (doc-move-part doc (doc-active-part doc) (* step dx) (* step dy) (* step dz))))
@@ -662,13 +670,13 @@ sinon le repos. Sans allocation."
          (box (doc-selection doc)))
     (when box
       (destructuring-bind (x0 y0 z0 x1 y1 z1) box
-        (let ((grow *cursor-grow*)
+        (let ((grow (* *line-scale* *cursor-grow*))
               (floating (doc-floating doc)))
           (build-box-edges (scene-cursor-builder scene)
                            (- (float x0 1f0) grow) (- (float y0 1f0) grow) (- (float z0 1f0) grow)
                            (+ (float x1 1f0) 1f0 grow) (+ (float y1 1f0) 1f0 grow)
                            (+ (float z1 1f0) 1f0 grow)
-                           *outline-thickness*
+                           (* *line-scale* *outline-thickness*)
                            (if floating 0.4f0 1f0) (if floating 0.8f0 0.85f0) (if floating 1f0 0.2f0))))
       (update-mesh (scene-selection-mesh scene) (scene-cursor-builder scene))
       (draw-mesh shader (scene-selection-mesh scene) (white-texture) (active-part-matrix scene)))))
@@ -676,14 +684,17 @@ sinon le repos. Sans allocation."
 (defun draw-gizmo (scene shader)
   "Le repère du pivot de la pièce active, par-dessus le modèle."
   (let* ((part (doc-part (scene-document scene)))
-         (length (max 2f0 (min 8f0 (* 0.3f0 (float (max (voxel-part-width part) (voxel-part-height part)
-                                                         (voxel-part-depth part))
-                                                    1f0))))))
+         (length (max 2f0 (min 8f0 (* 0.3f0 (/ (float (max (voxel-part-width part) (voxel-part-height part)
+                                                            (voxel-part-depth part))
+                                                       1f0)
+                                                (float (voxel-part-resolution part) 1f0)))))))
     (build-gizmo (scene-cursor-builder scene) (voxel-part-pivot-x part) (voxel-part-pivot-y part)
                  (voxel-part-pivot-z part) length)
     (update-mesh (scene-gizmo-mesh scene) (scene-cursor-builder scene))
     (set-depth-test nil)
-    (draw-mesh shader (scene-gizmo-mesh scene) (white-texture) (active-part-matrix scene))
+    ;; Le pivot est en blocs : le repère de la pièce, sans l'échelle de sa finesse.
+    (draw-mesh shader (scene-gizmo-mesh scene) (white-texture)
+               (voxel-pose-frame (scene-pose scene) (doc-active-part (scene-document scene))))
     (set-depth-test t)))
 
 (defun draw-handles (scene shader)
@@ -706,9 +717,9 @@ sinon le repos. Sans allocation."
     (dotimes (axis 3)
       (when (member axis (doc-symmetry doc))
         (case axis
-          (0 (build-box-edges builder (* 0.5f0 w) 0f0 0f0 (* 0.5f0 w) h d *outline-thickness* 0.95f0 0.4f0 0.4f0))
-          (1 (build-box-edges builder 0f0 (* 0.5f0 h) 0f0 w (* 0.5f0 h) d *outline-thickness* 0.4f0 0.95f0 0.4f0))
-          (t (build-box-edges builder 0f0 0f0 (* 0.5f0 d) w h (* 0.5f0 d) *outline-thickness* 0.4f0 0.55f0 1f0)))
+          (0 (build-box-edges builder (* 0.5f0 w) 0f0 0f0 (* 0.5f0 w) h d (* *line-scale* *outline-thickness*) 0.95f0 0.4f0 0.4f0))
+          (1 (build-box-edges builder 0f0 (* 0.5f0 h) 0f0 w (* 0.5f0 h) d (* *line-scale* *outline-thickness*) 0.4f0 0.95f0 0.4f0))
+          (t (build-box-edges builder 0f0 0f0 (* 0.5f0 d) w h (* 0.5f0 d) (* *line-scale* *outline-thickness*) 0.4f0 0.55f0 1f0)))
         (let ((mesh (aref (scene-symmetry-meshes scene) axis)))
           (update-mesh mesh builder)
           (draw-mesh shader mesh (white-texture) (active-part-matrix scene)))))))
@@ -729,6 +740,7 @@ sinon le repos. Sans allocation."
             (draw-voxel-part shader (scene-renderer scene) (scene-pose scene)
                              (doc-active-part (scene-document scene)))
             (draw-voxel-model shader (scene-renderer scene) (scene-pose scene)))
+        (setf *line-scale* (float (voxel-part-resolution (doc-part (scene-document scene))) 1f0))
         (draw-outline scene shader)
         (unless (doc-animating-p (scene-document scene))
           (draw-symmetry scene shader)

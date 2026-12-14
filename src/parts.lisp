@@ -88,16 +88,22 @@ l'objet parent ou NIL, dans un ordre où chaque parent précède ses enfants
           collect (cons part (let ((p (voxel-part-parent part)))
                                (and (>= p 0) (aref parts p)))))))
 
-(defun doc-add-part (doc &key name (size *new-part-size*) parent offset)
-  "Ajoute une pièce vide de taille SIZE (w h d), enfant de PARENT (index ; NIL :
-racine), décalée de OFFSET (par défaut : une racine centrée sur l'origine, au
-sol ; un enfant au coin de son parent). Elle devient active. Renvoie son index."
+(defun doc-add-part (doc &key name (size *new-part-size*) parent offset resolution)
+  "Ajoute une pièce vide de taille SIZE (w h d, en voxels), enfant de PARENT
+(index ; NIL : racine), décalée de OFFSET (en blocs ; par défaut : une racine
+centrée sur l'origine, au sol ; un enfant au coin de son parent), de finesse
+RESOLUTION (par défaut celle du parent, sinon 1). Elle devient active.
+Renvoie son index."
   (destructuring-bind (w h d) size
     (let* ((model (doc-model doc))
            (name (unique-part-name model (or name "pièce")))
-           (offset (or offset (if parent '(0 0 0) (list (- (floor w 2)) 0 (- (floor d 2))))))
+           (resolution (or resolution (if parent (voxel-part-resolution (voxel-model-part model parent)) 1)))
+           (offset (or offset (if parent '(0 0 0) (list (- (floor w (* 2 resolution))) 0
+                                                       (- (floor d (* 2 resolution)))))))
            (index (with-structure-edit (doc (format nil "Nouvelle pièce ~a" name))
-                    (voxel-model-add-part model (make-voxel-part name w h d :offset offset) parent))))
+                    (voxel-model-add-part model (make-voxel-part name w h d :offset offset
+                                                                            :resolution resolution)
+                                          parent))))
       (setf (doc-active-part doc) index))))
 
 (defun doc-delete-part (doc index)
@@ -142,10 +148,11 @@ garde sa place dans le monde. Refuse un cycle. Renvoie le nouvel index."
       (let* ((pose (rest-pose model))
              (px (voxel-part-pivot-x part)) (py (voxel-part-pivot-y part)) (pz (voxel-part-pivot-z part)))
         ;; Le pivot dans le monde, puis dans le repère du nouveau parent.
-        (multiple-value-bind (wx wy wz) (mat4-transform-point (voxel-pose-matrix pose index) px py pz)
+        ;; Pivot et décalages en blocs : les repères, sans l'échelle de la finesse.
+        (multiple-value-bind (wx wy wz) (mat4-transform-point (voxel-pose-frame pose index) px py pz)
           (multiple-value-bind (lx ly lz)
               (if parent
-                  (mat4-transform-point (mat4-rigid-inverse! (make-mat4) (voxel-pose-matrix pose parent))
+                  (mat4-transform-point (mat4-rigid-inverse! (make-mat4) (voxel-pose-frame pose parent))
                                         wx wy wz)
                   (values wx wy wz))
             (setf (voxel-part-offset-x part) (- lx px)
@@ -157,7 +164,7 @@ garde sa place dans le monde. Refuse un cycle. Renvoie le nouvel index."
     (setf (doc-active-part doc) (voxel-model-part-index model part))))
 
 (defun doc-move-part (doc index dx dy dz)
-  "Déplace la pièce INDEX de (DX DY DZ) voxels dans le repère de son parent."
+  "Déplace la pièce INDEX de (DX DY DZ) blocs dans le repère de son parent."
   (let ((part (voxel-model-part (doc-model doc) index)))
     (with-structure-edit (doc (format nil "Déplacer ~a" (voxel-part-name part)))
       (incf (voxel-part-offset-x part) (float dx 1f0))
@@ -182,8 +189,8 @@ garde sa place dans le monde. Refuse un cycle. Renvoie le nouvel index."
     (setf (voxel-part-pivot-x part) nx (voxel-part-pivot-y part) ny (voxel-part-pivot-z part) nz)))
 
 (defun doc-set-part-pivot (doc index x y z)
-  "Le pivot de la pièce INDEX va en (X Y Z) (voxels de la pièce) ; la pièce
-reste en place."
+  "Le pivot de la pièce INDEX va en (X Y Z) (en blocs, depuis le coin de la
+pièce) ; la pièce reste en place."
   (let ((part (voxel-model-part (doc-model doc) index)))
     (with-structure-edit (doc (format nil "Pivot de ~a" (voxel-part-name part)))
       (let ((ox (voxel-part-pivot-x part)) (oy (voxel-part-pivot-y part)) (oz (voxel-part-pivot-z part)))
@@ -228,7 +235,8 @@ perdu (l'annulation le rend). Renvoie la nouvelle pièce."
          (sx (anchor-shift (first anchors) (- w ow)))
          (sy (anchor-shift (second anchors) (- h oh)))
          (sz (anchor-shift (third anchors) (- d od)))
-         (new (make-voxel-part (voxel-part-name old) w h d)))
+         (r (float (voxel-part-resolution old) 1f0))
+         (new (make-voxel-part (voxel-part-name old) w h d :resolution (voxel-part-resolution old))))
     ;; Les voxels : X → X + SX…
     (dotimes (y oh)
       (dotimes (z od)
@@ -238,23 +246,93 @@ perdu (l'annulation le rend). Renvoie la nouvelle pièce."
               (setf (voxel-part-voxel new (+ x sx) (+ y sy) (+ z sz)) v))))))
     (with-structure-edit (doc (format nil "Taille de ~a : ~d×~d×~d" (voxel-part-name old) w h d))
       ;; Pivot avec le contenu, décalage à l'inverse : la pièce reste en place.
-      (setf (voxel-part-pivot-x new) (+ (voxel-part-pivot-x old) sx)
-            (voxel-part-pivot-y new) (+ (voxel-part-pivot-y old) sy)
-            (voxel-part-pivot-z new) (+ (voxel-part-pivot-z old) sz)
-            (voxel-part-offset-x new) (- (voxel-part-offset-x old) sx)
-            (voxel-part-offset-y new) (- (voxel-part-offset-y old) sy)
-            (voxel-part-offset-z new) (- (voxel-part-offset-z old) sz)
+      ;; S est en voxels, pivot et décalages en blocs.
+      (setf (voxel-part-pivot-x new) (+ (voxel-part-pivot-x old) (/ sx r))
+            (voxel-part-pivot-y new) (+ (voxel-part-pivot-y old) (/ sy r))
+            (voxel-part-pivot-z new) (+ (voxel-part-pivot-z old) (/ sz r))
+            (voxel-part-offset-x new) (- (voxel-part-offset-x old) (/ sx r))
+            (voxel-part-offset-y new) (- (voxel-part-offset-y old) (/ sy r))
+            (voxel-part-offset-z new) (- (voxel-part-offset-z old) (/ sz r))
             (voxel-part-visible-p new) (voxel-part-visible-p old)
             (voxel-part-parent new) (voxel-part-parent old))
       (replace (voxel-part-rotation new) (voxel-part-rotation old))
       ;; Les enfants suivent l'origine du parent, qui a bougé de −S dans son repère.
       (loop for child across (voxel-model-parts model)
             when (= index (voxel-part-parent child))
-              do (incf (voxel-part-offset-x child) sx)
-                 (incf (voxel-part-offset-y child) sy)
-                 (incf (voxel-part-offset-z child) sz))
+              do (incf (voxel-part-offset-x child) (/ sx r))
+                 (incf (voxel-part-offset-y child) (/ sy r))
+                 (incf (voxel-part-offset-z child) (/ sz r)))
       (setf (aref (voxel-model-parts model) index) new))
     new))
+
+(defun resampled-part (old resolution)
+  "Une copie de OLD à la finesse RESOLUTION, même place, même forme : plus
+fine, chaque voxel devient k³ voxels de sa couleur ; moins fine, chaque
+cellule de k³ voxels devient un voxel de la couleur la plus présente si elle
+est au moins à moitié pleine, sinon vide (le détail est perdu)."
+  (let* ((from (voxel-part-resolution old))
+         (finer (> resolution from))
+         (k (if finer (/ resolution from) (/ from resolution)))
+         (size (mapcar (lambda (n) (if finer (* n k) (ceiling n k)))
+                       (list (voxel-part-width old) (voxel-part-height old) (voxel-part-depth old)))))
+    (when (some (lambda (n) (> n +voxel-max-size+)) size)
+      (error "~a à la finesse ×~d ferait ~{~d~^ × ~} voxels : ~d au plus par axe."
+             (voxel-part-name old) resolution size +voxel-max-size+))
+    (let ((new (destructuring-bind (w h d) size
+                 (make-voxel-part (voxel-part-name old) w h d :resolution resolution))))
+      (if finer
+          (dotimes (y (voxel-part-height new))
+            (dotimes (z (voxel-part-depth new))
+              (dotimes (x (voxel-part-width new))
+                (let ((v (voxel-part-voxel old (floor x k) (floor y k) (floor z k))))
+                  (when (plusp v) (setf (voxel-part-voxel new x y z) v))))))
+          (let ((counts (make-array 256 :element-type 'fixnum))
+                (half (/ (* k k k) 2)))
+            (dotimes (y (voxel-part-height new))
+              (dotimes (z (voxel-part-depth new))
+                (dotimes (x (voxel-part-width new))
+                  (fill counts 0)
+                  (let ((filled 0))
+                    (dotimes (dy k)
+                      (dotimes (dz k)
+                        (dotimes (dx k)
+                          (let ((ox (+ (* x k) dx)) (oy (+ (* y k) dy)) (oz (+ (* z k) dz)))
+                            (when (voxel-part-in-bounds-p old ox oy oz)
+                              (let ((v (voxel-part-voxel old ox oy oz)))
+                                (when (plusp v) (incf filled) (incf (aref counts v)))))))))
+                    (when (>= filled half)
+                      (setf (voxel-part-voxel new x y z)
+                            (loop with best = 1 for i from 1 below 256
+                                  when (> (aref counts i) (aref counts best)) do (setf best i)
+                                  finally (return best))))))))))
+      ;; Même place : pivot, décalage, rotation en blocs, inchangés.
+      (setf (voxel-part-pivot-x new) (voxel-part-pivot-x old)
+            (voxel-part-pivot-y new) (voxel-part-pivot-y old)
+            (voxel-part-pivot-z new) (voxel-part-pivot-z old)
+            (voxel-part-offset-x new) (voxel-part-offset-x old)
+            (voxel-part-offset-y new) (voxel-part-offset-y old)
+            (voxel-part-offset-z new) (voxel-part-offset-z old)
+            (voxel-part-visible-p new) (voxel-part-visible-p old)
+            (voxel-part-parent new) (voxel-part-parent old))
+      (replace (voxel-part-rotation new) (voxel-part-rotation old))
+      new)))
+
+(defun doc-set-part-resolution (doc index resolution)
+  "Finesse RESOLUTION (1, 2, 4 ou 8 voxels par bloc) pour la pièce INDEX :
+Subdiviser (plus fine, la forme est gardée) ou Simplifier (moins fine, le
+détail est perdu ; l'annulation le rend). Une entrée d'historique. Renvoie
+la nouvelle pièce, ou NIL si la finesse ne change pas."
+  (unless (member resolution *voxel-resolutions*)
+    (error "Finesse ~a : ~{×~d~^, ~} seulement." resolution *voxel-resolutions*))
+  (let* ((model (doc-model doc))
+         (old (voxel-model-part model index)))
+    (unless (= resolution (voxel-part-resolution old))
+      (let ((new (resampled-part old resolution)))
+        (with-structure-edit (doc (format nil "~:[Simplifier~;Subdiviser~] ~a : ×~d"
+                                          (> resolution (voxel-part-resolution old))
+                                          (voxel-part-name old) resolution))
+          (setf (aref (voxel-model-parts model) index) new))
+        new))))
 
 (defun doc-toggle-isolate (doc)
   (setf (doc-isolated-p doc) (not (doc-isolated-p doc))))
