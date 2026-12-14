@@ -137,3 +137,11 @@ Les tests tournent sans fenêtre (FiveAM).
 
 - [`docs/implementation.md`](docs/implementation.md) : le document d'implémentation (décisions, format `.vxl`, exports, jalons).
 - [`CLAUDE.md`](CLAUDE.md) : la structure du code, fichier par fichier, et les consignes pour Claude Code.
+
+## Licence
+
+Copyright (C) 2026 Gabriel Pariat.
+
+voxelite est un logiciel libre sous [GNU Affero General Public License, version 3](LICENSE) (AGPLv3), ou toute version ultérieure. Qui le modifie et le fait utiliser par d'autres, y compris par le réseau, doit leur offrir le code source de sa version.
+
+game-kit, dont il dépend, est sous licence MIT, compatible avec l'AGPLv3.
