@@ -18,7 +18,15 @@
 ;;; images : le modèle ne saute pas d'une image à l'autre. Lumière fixe par
 ;;; rapport à la caméra (haut gauche, devant), comme un sprite dessiné.
 
-(defparameter *sprite-rows* 5)
+(defparameter *sprite-directions* 8
+  "Rangées de directions par défaut : 8 (tout le tour, sans miroir : une arme
+reste dans la bonne main) ou 5 (de face à dos par la droite ; le jeu fait les
+3 autres en miroir).")
+
+(defun direction-names (directions)
+  (subseq '("face" "trois quarts droit" "droite" "trois quarts dos" "dos"
+            "trois quarts dos gauche" "gauche" "trois quarts gauche")
+          0 directions))
 (defparameter *sprite-game-fps* 60 "Images par seconde du jeu (pour les ticks par image).")
 (defparameter *sprite-light* '(-0.45f0 1f0 0.6f0)
   "Vers la lumière, dans le repère de la caméra (droite, haut, vers la caméra).")
@@ -64,7 +72,8 @@ haut de l'image, en valeurs multiples (9 nombres)."
       (multiple-value-bind (ux uy uz) (vec3-cross rx ry rz (- bx) (- by) (- bz))
         (values bx by bz rx ry rz ux uy uz)))))
 
-(defun sprite-framing (model plan &key (facing :+z) (pitch 0) (margin 1))
+(defun sprite-framing (model plan &key (facing :+z) (pitch 0) (margin 1)
+                                       (directions *sprite-directions*))
   "Le cadrage commun des cases : le centre (x y z, au sol, sur l'axe de
 rotation) et le côté de la case, en voxels. MARGIN : voxels de marge."
   (let ((pose (make-voxel-pose)))
@@ -78,7 +87,7 @@ rotation) et le côté de la case, en voxels. MARGIN : voxels de marge."
             (dolist (frame images)
               (voxel-pose-evaluate! pose model clip (frame-time frame))
               (multiple-value-bind (a0 b0 c0 a1 b1 c1) (voxel-model-bounds model pose)
-                (dotimes (row *sprite-rows*)
+                (dotimes (row directions)
                   (multiple-value-bind (bx by bz rx ry rz ux uy uz) (sprite-camera-basis row facing pitch)
                     (declare (ignore bx by bz))
                     (dolist (x (list a0 a1))
@@ -104,32 +113,34 @@ rotation) et le côté de la case, en voxels. MARGIN : voxels de marge."
           (aref projection 14) (- (/ (+ far near) (- far near))))
     (mat4-mul! out projection view)))
 
-(defun sprite-description (plan file columns size voxel-size)
+(defun sprite-description (plan file columns size voxel-size &optional (directions *sprite-directions*))
   "Le texte du fichier .lisp qui décrit la planche, pour MAKE-SPRITE-SHEET."
   (let ((meters (* size voxel-size)))
     (with-standard-io-syntax
       (let ((*print-readably* nil))
-        (format nil ";; Planche de sprites exportée par voxelite : ~a.~%;; Rangées : face, ~
-trois quarts droit, droite, trois quarts dos, dos.~%(:file ~s~% :columns ~d~% :rows ~d~% :width ~,3f~% :height ~,3f~% :animations (~{~a~^~%              ~}))~%"
-                file file columns *sprite-rows* meters meters
+        (format nil ";; Planche de sprites exportée par voxelite : ~a.~%;; Rangées : ~{~a~^, ~}.~%(:file ~s~% :columns ~d~% :rows ~d~% :width ~,3f~% :height ~,3f~% :animations (~{~a~^~%              ~}))~%"
+                file (direction-names directions) file columns directions meters meters
                 (loop for (name nil images ticks first) in plan
                       collect (format nil "(~s ~d ~d ~d)"
                                       (intern (string-upcase (safe-name name)) :keyword)
                                       first (length images) ticks)))))))
 
 (defun export-sprite-sheet (model renderer path &key clips (step 2) (cell 64) (pitch 0)
-                                                     (facing :+z) (voxel-size 0.0625))
+                                                     (facing :+z) (voxel-size 0.0625)
+                                                     (directions *sprite-directions*))
   "Rend MODEL (ses maillages : RENDERER, déjà à jour par VOXEL-RENDERER-SYNC) en
 planche de sprites PNG dans PATH, et sa description dans le même nom en .lisp.
 CLIPS : noms des clips (tous par défaut) ; STEP : une image de la planche toutes
 les STEP images ; CELL : côté d'une case en pixels ; PITCH : degrés au-dessus
 de l'horizon ; FACING : :+Z :-Z :+X :-X, l'avant du modèle ; VOXEL-SIZE :
-taille d'un voxel en mètres dans le jeu. Thread principal (GPU). Renvoie les
+taille d'un voxel en mètres dans le jeu ; DIRECTIONS : 8 rangées (tout le tour)
+ou 5 (de face à dos par la droite, le jeu fait le reste en miroir). Thread principal (GPU). Renvoie les
 deux chemins."
+  (assert (member directions '(5 8)) () "Directions : 5 ou 8, pas ~a." directions)
   (let* ((plan (sprite-plan model :clips clips :step step))
          (columns (sprite-columns plan))
          (sheet-width (* columns cell))
-         (sheet-height (* *sprite-rows* cell))
+         (sheet-height (* directions cell))
          (sheet (make-array (* 4 sheet-width sheet-height) :element-type '(unsigned-byte 8)
                                                            :initial-element 0))
          (target (make-instance 'render-target))
@@ -139,7 +150,8 @@ deux chemins."
     (when (> (max sheet-width sheet-height) 16384)
       (error "Planche de ~d × ~d pixels : trop grande (moins d'images, STEP plus grand ou CELL plus petit)."
              sheet-width sheet-height))
-    (multiple-value-bind (cx cy cz size bottom) (sprite-framing model plan :facing facing :pitch pitch)
+    (multiple-value-bind (cx cy cz size bottom) (sprite-framing model plan :facing facing :pitch pitch
+                                                                    :directions directions)
       (unwind-protect
            (progn
              (ensure-render-target target cell cell)
@@ -149,7 +161,7 @@ deux chemins."
                  (loop for frame in images
                        for column from first
                        do (voxel-pose-evaluate! pose model clip (frame-time frame))
-                          (dotimes (row *sprite-rows*)
+                          (dotimes (row directions)
                             (multiple-value-bind (bx by bz rx ry rz ux uy uz)
                                 (sprite-camera-basis row facing pitch)
                               (let ((distance (* 4 size)))
@@ -177,7 +189,7 @@ deux chemins."
         (ensure-directories-exist path)
         (write-octets (png-octets sheet-width sheet-height sheet) path)
         (with-open-file (out description :direction :output :if-exists :supersede :external-format :utf-8)
-          (write-string (sprite-description plan (file-namestring path) columns size voxel-size) out))
+          (write-string (sprite-description plan (file-namestring path) columns size voxel-size directions) out))
         (list (namestring path) (namestring description))))))
 
 (defun scene-export-sprites (scene &rest options &key name &allow-other-keys)

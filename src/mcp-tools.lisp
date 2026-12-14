@@ -187,7 +187,7 @@ nombre de voxels changés."
 (define-mcp-tool "voxel_file"
     ((action "action" "string" "new : nouveau modèle ; open : ouvrir ; save : enregistrer ; export : exporter (format)."
              :required t :enum ("new" "open" "save" "export"))
-     (export-format "format" "string" "Pour export : obj (+ .mtl et texture palette), gltf (.glb, hiérarchie des pièces, clips) ou sprites (planche PNG : 5 rangées de directions, de face à dos par la droite × les images des clips, + sa description .lisp pour make-sprite-sheet de rogue-dungeon-crawler). obj et gltf par défaut."
+     (export-format "format" "string" "Pour export : obj (+ .mtl et texture palette), gltf (.glb, hiérarchie des pièces, clips) ou sprites (planche PNG : 8 rangées de directions, de face et tout le tour par la droite (ou 5 avec directions, le jeu fait le reste en miroir) × les images des clips, + sa description .lisp pour make-sprite-sheet de rogue-dungeon-crawler). obj et gltf par défaut."
              :enum ("obj" "gltf" "sprites"))
      (clips "clips" "array" "Pour sprites : noms des clips (tous par défaut).")
      (step "step" "integer" "Pour sprites : une image de la planche toutes les step images du clip (2 par défaut : 12 images/s).")
@@ -195,6 +195,7 @@ nombre de voxels changés."
      (pitch "pitch" "number" "Pour sprites : degrés de la caméra au-dessus de l'horizon (0 par défaut : base au bas des cases).")
      (facing "facing" "string" "Pour sprites : l'avant du modèle (+z par défaut)." :enum ("+z" "-z" "+x" "-x"))
      (voxel-size "voxel_size" "number" "Pour sprites : taille d'un voxel en mètres dans le jeu (0,0625 par défaut).")
+     (directions "directions" "integer" "Pour sprites : 8 rangées de directions (par défaut, sans miroir : l'arme reste dans la bonne main) ou 5.")
      (scale "scale" "number" "Pour export : taille d'un voxel dans le fichier (1 par défaut).")
      (path "path" "string" "Fichier .vxl (relatif : dans models/). Pour open, et save sous un autre nom.")
      (size "size" "array" "Pour new : [w, h, d] de la première pièce (32 × 32 × 32 par défaut).")
@@ -217,7 +218,8 @@ un modèle modifié sans force."
                                     (and cell (list :cell (max 8 (min 512 cell))))
                                     (and pitch (list :pitch pitch))
                                     (and facing (list :facing (intern (string-upcase facing) :keyword)))
-                                    (and voxel-size (list :voxel-size voxel-size))))))
+                                    (and voxel-size (list :voxel-size voxel-size))
+                                    (and directions (list :directions directions))))))
             ((string= action "export")
              (let ((written (loop for f in (if export-format (list (if (string= export-format "obj") :obj :gltf))
                                                 '(:obj :gltf))

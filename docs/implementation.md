@@ -115,7 +115,7 @@ Lecture par `read` sous `with-standard-io-syntax`, `*read-eval*` à `nil`, packa
 
 1. **OBJ** (+ MTL, texture palette 256 × 1) : une pièce par `o`, en pose de repos. Maillage glouton (greedy) pour réduire les faces, sans AO.
 2. **glTF 2.0** (`.glb`) : un nœud par pièce, hiérarchie et pivots conservés, clips exportés en animations (translation, rotation, interpolation linéaire). Couleurs par sommet ou texture palette.
-3. **Planches de sprites** : rendu hors écran du modèle sous N directions (5 dessinées + 3 en miroir, la convention de `sprite-sheet.lisp` de rogue-dungeon-crawler) × images des clips, dans une planche PNG ; taille de cellule, pas entre images, angle de caméra et avant du modèle réglables. PNG non compressé (stocké) : à compresser plus tard si les planches deviennent lourdes.
+3. **Planches de sprites** : rendu hors écran du modèle sous N directions (8 par défaut, tout le tour : en miroir, une arme passerait dans l'autre main ; ou 5 dessinées + 3 en miroir, que `sprite-sheet.lisp` de rogue-dungeon-crawler lit aussi) × images des clips, dans une planche PNG ; taille de cellule, pas entre images, angle de caméra et avant du modèle réglables. PNG non compressé (stocké) : à compresser plus tard si les planches deviennent lourdes.
 
 ## 8. Outils MCP
 

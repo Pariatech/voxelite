@@ -117,7 +117,12 @@
       (let ((text (voxelite::sprite-description plan "a.png" 10 16 0.0625)))
         (is (search ":columns 10" text))
         (is (search "(:MARCHE 0 6 10)" text))
-        (is (search ":width 1.000" text))))
+        (is (search ":width 1.000" text))
+        (is (search ":rows 8" text) "Par défaut, 8 directions : pas de miroir.")
+        (is (search "trois quarts gauche" text)))
+      (let ((text (voxelite::sprite-description plan "a.png" 10 16 0.0625 5)))
+        (is (search ":rows 5" text))
+        (is (not (search "gauche" text)))))
     ;; Cadrage : le corps 8³ et le bras (x de 8 à 10) ; centre au sol, sur l'axe.
     (multiple-value-bind (cx cy cz size bottom)
         (voxelite::sprite-framing model (voxelite::sprite-plan model :clips '("marche")) :margin 0)
