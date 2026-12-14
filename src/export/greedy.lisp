@@ -53,3 +53,41 @@
                                              (first n) (second n) (third n) c)
                                   quads)))))))))))))
     (nreverse quads)))
+
+;;; Jonctions en T : le coin d'un rectangle peut tomber au milieu du bord d'un
+;;; autre. Dans un moteur qui arrondit les sommets à l'écran (le shader PS1 de
+;;; game-kit), le coin et le bord ne tombent pas au même pixel : une fente
+;;; s'ouvre. QUAD-POLYGONS ajoute à chaque rectangle, dans l'ordre de ses
+;;; coins, les coins des autres posés sur ses bords : les bords voisins ont
+;;; alors les mêmes sommets, le maillage est étanche.
+
+(defun quad-polygons (quads)
+  "Pour chaque QUAD de QUADS (dans l'ordre), la liste de ses points : ses quatre
+coins et, entre eux, les coins des autres rectangles posés sur ses bords."
+  (let ((corners (make-hash-table :test 'equal)))
+    (dolist (q quads)
+      (dolist (c (quad-corners q)) (setf (gethash c corners) t)))
+    (mapcar (lambda (q)
+              (let ((points (quad-corners q)))
+                (loop for (a b) on (append points (list (first points)))
+                      while b
+                      append (cons a
+                                   ;; Le bord suit un axe : les points entiers entre A et B.
+                                   (let* ((axis (position-if-not #'zerop (mapcar #'- b a)))
+                                          (step (signum (- (nth axis b) (nth axis a)))))
+                                     (loop for k = (+ (nth axis a) step) then (+ k step)
+                                           until (= k (nth axis b))
+                                           for p = (let ((p (copy-list a))) (setf (nth axis p) k) p)
+                                           when (gethash p corners) collect p))))))
+            quads)))
+
+(defun polygon-triangles (count)
+  "Triangles (indices dans le polygone, même sens que ses points) d'un polygone
+convexe de COUNT points : deux pour un rectangle seul, sinon en éventail depuis
+son centre (indice COUNT), sans triangle aplati par les points alignés."
+  (if (= count 4)
+      '((0 1 2) (0 2 3))
+      (loop for i below count collect (list count i (mod (1+ i) count)))))
+
+(defun polygon-center (points)
+  (mapcar (lambda (k) (/ (reduce #'+ points :key (lambda (p) (nth k p))) (length points))) '(0 1 2)))

@@ -54,19 +54,20 @@ les chemins écrits."
                        (multiple-value-bind (x y z) (apply #'mat4-transform-point matrix
                                                            (mapcar (lambda (c) (float c 1f0)) n))
                          (format s "vn ~,6f ~,6f ~,6f~%" (- x ox) (- y oy) (- z oz)))))
-                   (dolist (q quads)
-                     (dolist (c (quad-corners q))
+                   (dolist (polygon (quad-polygons quads))
+                     (dolist (c polygon)
                        (multiple-value-bind (x y z)
                            (mat4-transform-point matrix (float (first c) 1f0) (float (second c) 1f0)
                                                  (float (third c) 1f0))
                          (format s "v ~,6f ~,6f ~,6f~%" (* scale x) (* scale y) (* scale z)))))
+                   ;; Une face par polygone (ses points alignés compris : étanche).
                    (loop for q in quads
-                         for k from 0
+                         for polygon in (quad-polygons quads)
                          for n = (+ normal-base 1 (position (list (quad-nx q) (quad-ny q) (quad-nz q))
                                                             *obj-normals* :test #'equal))
                          do (format s "f~{ ~d/~d/~d~}~%"
-                                    (loop for corner from 1 to 4
-                                          append (list (+ vertex-base (* 4 k) corner) (1+ (quad-color q)) n))))
-                   (incf vertex-base (* 4 (length quads)))
+                                    (loop for corner from 1 to (length polygon)
+                                          append (list (+ vertex-base corner) (1+ (quad-color q)) n)))
+                            (incf vertex-base (length polygon)))
                    (incf normal-base 6))))
     (list (namestring path) (namestring mtl) (namestring png))))

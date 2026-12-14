@@ -134,3 +134,31 @@
       (is (< (abs by) 1e-5))
       (is (< (abs bz) 1e-5))
       (is (< (abs (- rx 0)) 1e-5)))))
+
+(test exported-mesh-is-watertight
+  ;; Une dalle 4 × 2 × 3, une case d'une autre couleur au milieu du dessus et
+  ;; un voxel posé dessus : les rectangles gloutons ont des jonctions en T.
+  (let* ((doc (voxelite::make-document :model (voxelite::make-new-model '(4 3 3))))
+         (part (voxelite::doc-part doc)))
+    (voxelite::with-edit (doc "dalle")
+      (voxelite::edit-box doc part :set 5 0 0 0 3 1 2)
+      (voxelite::doc-set-voxel doc part 1 1 1 9)
+      (voxelite::doc-set-voxel doc part 2 2 1 7))
+    (multiple-value-bind (positions normals uvs indices) (voxelite::part-mesh-data part 1)
+      (declare (ignore normals uvs))
+      (let ((points (coerce positions 'vector))
+            (edges (make-hash-table :test 'equal)))
+        (flet ((point (i) (list (aref points (* 3 i)) (aref points (+ 1 (* 3 i)))
+                                (aref points (+ 2 (* 3 i))))))
+          ;; Chaque arête orientée une fois, et son inverse une fois.
+          (loop for (a b c) on indices by #'cdddr
+                do (loop for (p q) in (list (list a b) (list b c) (list c a))
+                         do (incf (gethash (list (point p) (point q)) edges 0))))
+          (is (plusp (hash-table-count edges)))
+          (is (loop for (p q) being the hash-keys of edges using (hash-value count)
+                    always (and (= 1 count) (eql 1 (gethash (list q p) edges))))
+              "Étanche : chaque arête est partagée par deux triangles en sens opposés."))))
+    ;; Sans la correction, les quatre coins seuls laissent des jonctions en T.
+    (let* ((quads (voxelite::greedy-quads part))
+           (polygons (voxelite::quad-polygons quads)))
+      (is (some (lambda (polygon) (> (length polygon) 4)) polygons)))))

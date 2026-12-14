@@ -84,16 +84,21 @@ bornes des positions (min max, listes de 3)."
         (lo (list most-positive-single-float most-positive-single-float most-positive-single-float))
         (hi (list most-negative-single-float most-negative-single-float most-negative-single-float))
         (n 0))
-    (dolist (q (greedy-quads part))
-      (dolist (c (quad-corners q))
-        (let ((p (list (* scale (- (first c) px)) (* scale (- (second c) py)) (* scale (- (third c) pz)))))
-          (setf lo (mapcar #'min lo p) hi (mapcar #'max hi p))
-          (push p positions))
-        (push (list (quad-nx q) (quad-ny q) (quad-nz q)) normals)
-        (push (list (palette-u (quad-color q)) 0.5d0) uvs))
-      ;; Deux triangles par quad, sens direct.
-      (setf indices (list* (+ n 3) (+ n 2) n (+ n 2) (+ n 1) n indices))
-      (incf n 4))
+    (let ((quads (greedy-quads part)))
+      (loop for q in quads
+            for polygon in (quad-polygons quads)
+            for count = (length polygon)
+            do (dolist (c (if (= count 4) polygon (append polygon (list (polygon-center polygon)))))
+                 (let ((p (list (* scale (- (first c) px)) (* scale (- (second c) py)) (* scale (- (third c) pz)))))
+                   (setf lo (mapcar #'min lo p) hi (mapcar #'max hi p))
+                   (push p positions))
+                 (push (list (quad-nx q) (quad-ny q) (quad-nz q)) normals)
+                 (push (list (palette-u (quad-color q)) 0.5d0) uvs))
+               ;; Les triangles, retournés : sens direct vu de l'extérieur.
+               (dolist (triangle (polygon-triangles count))
+                 (destructuring-bind (a b c) triangle
+                   (setf indices (list* (+ n c) (+ n b) (+ n a) indices))))
+               (incf n (if (= count 4) 4 (1+ count)))))
     (values (apply #'append (nreverse positions)) (apply #'append (nreverse normals))
             (apply #'append (nreverse uvs)) (nreverse indices) lo hi)))
 
