@@ -236,9 +236,20 @@ le clic a servi."
       (let ((mx (mouse-x)) (my (mouse-y)))
         (draw-rectangle (panel-x) 0 (panel-width) *window-height* '(30 32 38))
         ;; Fichier.
-        (let ((w (draw-label (doc-title doc) x y-title size :white)))
-          (when (doc-modified-p doc)
-            (draw-text " *" (+ x w) y-title size :orange)))
+        (let ((edit (scene-title-edit scene)))
+          (if edit
+              ;; Saisie du nom : un champ, le curseur clignote.
+              (let ((w (measure-text edit size)))
+                (draw-rectangle (- x 4) (- y-title 3) (- (panel-width) (* 2 (panel-padding)) -8) (+ size 6)
+                                '(55 60 72))
+                (draw-text edit x y-title size :white)
+                (when (< (mod *frame* 60) 36)
+                  (draw-rectangle (+ x w 2) y-title 2 size '(230 230 230))))
+              (let ((w (draw-label (doc-title doc) x y-title size
+                                   (if (and (mouse-over-title-p) (not (mouse-button-down-p :mouse-button-left)))
+                                       :skyblue :white))))
+                (when (doc-modified-p doc)
+                  (draw-text " *" (+ x w) y-title size :orange)))))
         ;; Boutons.
         (do-panel-buttons (item bx by bw bh)
           (if (text-item-p item)

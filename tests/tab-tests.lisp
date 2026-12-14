@@ -57,3 +57,28 @@
       (is (< (- (sb-ext:get-bytes-consed) before) 1000)))
     (is (equal "a.vxl" (voxelite::doc-title a)))
     (is (equal "b.vxl" (voxelite::doc-title b)))))
+
+(test rename-moves-the-file
+  (let* ((dir (uiop:ensure-directory-pathname
+               (uiop:merge-pathnames* "voxelite-rename/" (uiop:temporary-directory))))
+         (old (merge-pathnames "vieux.vxl" dir))
+         (new (merge-pathnames "neuf nom.vxl" dir))
+         (other (merge-pathnames "autre.vxl" dir)))
+    (ensure-directories-exist dir)
+    (dolist (f (list old new other)) (when (probe-file f) (delete-file f)))
+    (let ((doc (named-doc (namestring old))))
+      (voxelite::doc-save doc)
+      (voxelite::doc-save (named-doc (namestring other)))
+      (is (equal (namestring new) (voxelite::doc-rename doc " neuf nom ")))
+      (is (probe-file new))
+      (is (not (probe-file old)) "Le fichier est renommé, pas copié.")
+      (is (equal "neuf nom.vxl" (voxelite::doc-title doc)))
+      (signals error (voxelite::doc-rename doc "autre") "Un fichier qui existe déjà.")
+      (signals error (voxelite::doc-rename doc "a/b"))
+      (signals error (voxelite::doc-rename doc "  "))
+      (is (equal (namestring new) (voxelite::doc-rename doc "neuf nom")) "Même nom : rien."))
+    ;; Jamais enregistré : le nom vaut pour le prochain enregistrement.
+    (let ((doc (voxelite::make-document)))
+      (voxelite::doc-rename doc "brouillon")
+      (is (equal "brouillon.vxl" (voxelite::doc-title doc))))
+    (dolist (f (list new other)) (when (probe-file f) (delete-file f)))))

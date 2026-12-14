@@ -234,6 +234,32 @@ models/sans-titre.vxl). Renvoie le chemin."
           (doc-modified-p doc) nil)
     (doc-path doc)))
 
+(defun model-name-char-p (char)
+  "Caractère permis dans le nom d'un modèle : lettres, chiffres, - _ et espace."
+  (or (alphanumericp char) (find char "-_ ")))
+
+(defun doc-rename (doc name)
+  "Renomme le modèle en NAME (sans extension) : son fichier .vxl, s'il existe
+déjà sur le disque, est renommé dans le même dossier ; sinon le prochain
+enregistrement ira sous ce nom. Refuse un nom vide ou avec d'autres caractères
+que lettres, chiffres, - _ et espace, et un fichier qui existe déjà. Renvoie le
+nouveau chemin."
+  (let ((name (string-trim " " name)))
+    (when (zerop (length name))
+      (error "Nom vide."))
+    (unless (every #'model-name-char-p name)
+      (error "Nom ~s : lettres, chiffres, - _ et espace seulement." name))
+    (let* ((old (doc-path doc))
+           (target (if old
+                       (make-pathname :name name :type "vxl" :defaults (pathname old))
+                       (resolve-model-path name))))
+      (cond ((and old (equal (namestring target) old)))
+            ((probe-file target)
+             (error "~a existe déjà." (file-namestring target)))
+            ((and old (probe-file old))
+             (rename-file old target)))
+      (setf (doc-path doc) (namestring target)))))
+
 (defun open-document (path)
   "Document lu depuis le fichier .vxl PATH."
   (let ((target (resolve-model-path path)))

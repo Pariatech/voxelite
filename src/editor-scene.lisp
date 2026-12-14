@@ -50,6 +50,8 @@
    (grid-mesh :initform nil :accessor scene-grid-mesh)
    (document :initform (make-document :model (make-demo-model)) :accessor scene-document
              :documentation "Le document de l'onglet actif.")
+   (title-edit :initform nil :accessor scene-title-edit
+               :documentation "Le nom en cours de saisie (chaîne à pointeur de remplissage), ou NIL.")
    (tabs :initform nil :accessor %scene-tabs
          :documentation "Les onglets (TAB-SET), créés au premier usage avec le document ouvert.")
    (renderer :initform (make-voxel-renderer) :reader scene-renderer)
@@ -686,14 +688,71 @@ sinon le repos. Sans allocation."
       (setf (scene-message scene) nil)))
   (doc-advance (scene-document scene) dt)
   (update-pose scene)
-  (cond ((eq (view-mode (scene-view scene)) :fly)
+  (cond ((scene-title-edit scene)
+         (update-title-edit scene))
+        ((eq (view-mode (scene-view scene)) :fly)
          (update-fly scene dt))
+        ((and (mouse-over-title-p) (mouse-button-pressed-p :mouse-button-left)
+              (not (scene-stroke scene)) (not (scene-gizmo-drag scene)))
+         (begin-title-edit scene))
         ((and (mouse-over-tab-bar-p) (not (scene-stroke scene)) (not (scene-gizmo-drag scene))
               (not (scene-dragging scene))
               (or (mouse-button-pressed-p :mouse-button-left)
                   (mouse-button-pressed-p :mouse-button-middle)))
          (tab-bar-click scene))
         (t (update-orbit scene dt))))
+
+;;; Nom du modèle : clic sur le titre du panneau de droite, saisie, Entrée
+
+(defun mouse-over-title-p ()
+  (multiple-value-bind (x y-title) (panel-layout)
+    (declare (ignore x))
+    (and (>= (mouse-x) (panel-x))
+         (<= y-title (mouse-y) (+ y-title (max 12 (text-size 30)) 6)))))
+
+(defun begin-title-edit (scene)
+  "Saisie du nom du modèle, depuis son nom actuel (vide s'il n'a pas de fichier)."
+  (loop while (next-char))                ; les lettres tapées avant ne comptent pas
+  (let* ((path (doc-path (scene-document scene)))
+         (name (if path (pathname-name path) ""))
+         (buffer (make-array 64 :element-type 'character :fill-pointer 0 :adjustable t)))
+    (loop for char across name do (vector-push-extend char buffer))
+    (setf *game-text-input* t                ; la console fermée laisse les lettres
+          (scene-title-edit scene) buffer)))
+
+(defun end-title-edit (scene)
+  (setf *game-text-input* nil
+        (scene-title-edit scene) nil))
+
+(defun commit-title-edit (scene)
+  "Renomme le modèle (et son fichier) au nom saisi."
+  (let ((name (coerce (scene-title-edit scene) 'simple-string))
+        (doc (scene-document scene)))
+    (end-title-edit scene)
+    (handler-case
+        (let ((target (namestring (resolve-model-path (string-trim " " name))))
+              (tabs (scene-tabs scene)))
+          (let ((other (tab-find tabs target)))
+            (when (and other (not (eq (tab-document (tab-at tabs other)) doc)))
+              (error "~a est ouvert dans un autre onglet." (file-namestring target))))
+          (doc-rename doc name)
+          (say scene "Renommé : ~a" (doc-title doc)))
+      (error (e) (say scene "~a" e)))))
+
+(defun update-title-edit (scene)
+  "Lettres, chiffres, - _ et espace ; Retour arrière ; Entrée ou un clic
+ailleurs : renommer ; Échap : annuler."
+  (let ((buffer (scene-title-edit scene)))
+    (loop for char = (next-char)
+          while char
+          when (and (model-name-char-p char) (< (length buffer) 60))
+            do (vector-push-extend char buffer))
+    (when (and (key-pressed-p :key-backspace :repeat t) (plusp (fill-pointer buffer)))
+      (decf (fill-pointer buffer)))
+    (cond ((key-pressed-p :key-escape) (end-title-edit scene))
+          ((or (key-pressed-p :key-enter) (key-pressed-p :key-kp-enter)
+               (and (mouse-button-pressed-p :mouse-button-left) (not (mouse-over-title-p))))
+           (commit-title-edit scene)))))
 
 ;;; Barre d'onglets, en haut de la vue, entre les panneaux
 
