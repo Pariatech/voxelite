@@ -17,6 +17,12 @@
 ;;; degrés). Toutes les cases ont le même cadrage, assez grand pour toutes les
 ;;; images : le modèle ne saute pas d'une image à l'autre. Lumière fixe par
 ;;; rapport à la caméra (haut gauche, devant), comme un sprite dessiné.
+;;;
+;;; Planche serrée (PACK) : chaque image est rognée à ses pixels visibles, les
+;;; images identiques ne sont gardées qu'une fois, et toutes sont rangées par
+;;; étagères dans un atlas ; la description donne, pour chaque case de la grille
+;;; d'origine, son rectangle dans l'atlas et sa place dans la case (voir
+;;; SPRITE-PACKED-DESCRIPTION). Ce format n'est pas lu par rogue-dungeon-crawler.
 
 (defparameter *sprite-directions* 8
   "Rangées de directions par défaut : 8 (tout le tour, sans miroir : une arme
@@ -125,29 +131,80 @@ rotation) et le côté de la case, en voxels. MARGIN : voxels de marge."
                                       (intern (string-upcase (safe-name name)) :keyword)
                                       first (length images) ticks)))))))
 
+(defun sprite-trim (pixels cell)
+  "Le rectangle des pixels visibles (alpha non nul) d'une case CELL × CELL en
+RGBA : x, y (en haut à gauche), largeur, hauteur ; NIL si la case est vide."
+  (let ((x0 cell) (y0 cell) (x1 -1) (y1 -1))
+    (dotimes (y cell)
+      (dotimes (x cell)
+        (when (plusp (aref pixels (+ 3 (* 4 (+ x (* y cell))))))
+          (setf x0 (min x0 x) y0 (min y0 y) x1 (max x1 x) y1 (max y1 y)))))
+    (when (>= x1 0)
+      (values x0 y0 (1+ (- x1 x0)) (1+ (- y1 y0))))))
+
+(defun pack-shelves (sizes &key (padding 1))
+  "Range des rectangles SIZES ((largeur hauteur) …) par étagères, les plus hauts
+d'abord, PADDING pixels entre eux. Renvoie la liste des places (x y), dans
+l'ordre de SIZES, puis la largeur et la hauteur de l'atlas."
+  (let* ((area (reduce #'+ sizes :key (lambda (s) (* (+ padding (first s)) (+ padding (second s))))))
+         (widest (reduce #'max sizes :key #'first :initial-value 1))
+         (width (max (+ widest padding) (ceiling (* 1.1 (sqrt area)))))
+         (order (sort (loop for i from 0 for size in sizes collect (cons i size))
+                      #'> :key #'third))
+         (places (make-array (length sizes)))
+         (x 0) (y 0) (shelf 0))
+    (dolist (entry order)
+      (destructuring-bind (i w h) entry
+        (when (> (+ x w) width)
+          (setf x 0 y (+ y shelf padding) shelf 0))
+        (setf (aref places i) (list x y)
+              x (+ x w padding)
+              shelf (max shelf h))))
+    (values (coerce places 'list) width (+ y shelf))))
+
+(defun sprite-packed-description (plan file columns directions cell size voxel-size anchor frames)
+  "Le texte du fichier .lisp d'une planche serrée. FRAMES : pour chaque case
+(colonne × DIRECTIONS + rangée), (x y largeur hauteur dx dy) : le rectangle de
+l'image dans l'atlas, puis sa place dans la case d'origine (CELL pixels de
+côté, SIZE × VOXEL-SIZE mètres) ; (0 0 0 0 0 0) pour une case vide. ANCHOR :
+le pixel de la case où le sol croise l'axe de rotation du modèle."
+  (let ((meters (* size voxel-size)))
+    (with-standard-io-syntax
+      (let ((*print-readably* nil))
+        (format nil ";; Planche serrée exportée par voxelite : ~a.~%;; Rangées : ~{~a~^, ~}.~%;; :frames : pour la case (colonne × :rows + rangée), (x y largeur hauteur dx dy) :~%;; le rectangle dans l'atlas, puis sa place dans une case de :cell pixels.~%(:file ~s~% :format :packed~% :columns ~d~% :rows ~d~% :cell ~d~% :width ~,3f~% :height ~,3f~% :anchor (~{~d~^ ~})~% :animations (~{~a~^~%              ~})~% :frames #(~{~a~^~%           ~}))~%"
+                file (direction-names directions) file columns directions cell meters meters anchor
+                (loop for (name nil images ticks first) in plan
+                      collect (format nil "(~s ~d ~d ~d)"
+                                      (intern (string-upcase (safe-name name)) :keyword)
+                                      first (length images) ticks))
+                (mapcar (lambda (f) (format nil "(~{~d~^ ~})" f)) frames))))))
+
 (defun export-sprite-sheet (model renderer path &key clips (step 2) (cell 64) (pitch 0)
                                                      (facing :+z) (voxel-size 0.0625)
-                                                     (directions *sprite-directions*))
+                                                     (directions *sprite-directions*) pack)
   "Rend MODEL (ses maillages : RENDERER, déjà à jour par VOXEL-RENDERER-SYNC) en
 planche de sprites PNG dans PATH, et sa description dans le même nom en .lisp.
 CLIPS : noms des clips (tous par défaut) ; STEP : une image de la planche toutes
 les STEP images ; CELL : côté d'une case en pixels ; PITCH : degrés au-dessus
 de l'horizon ; FACING : :+Z :-Z :+X :-X, l'avant du modèle ; VOXEL-SIZE :
 taille d'un voxel en mètres dans le jeu ; DIRECTIONS : 8 rangées (tout le tour)
-ou 5 (de face à dos par la droite, le jeu fait le reste en miroir). Thread principal (GPU). Renvoie les
-deux chemins."
+ou 5 (de face à dos par la droite, le jeu fait le reste en miroir) ; PACK :
+planche serrée (images rognées, sans doublons, rangées en atlas). Thread
+principal (GPU). Renvoie les deux chemins."
   (assert (member directions '(5 8)) () "Directions : 5 ou 8, pas ~a." directions)
   (let* ((plan (sprite-plan model :clips clips :step step))
          (columns (sprite-columns plan))
          (sheet-width (* columns cell))
          (sheet-height (* directions cell))
-         (sheet (make-array (* 4 sheet-width sheet-height) :element-type '(unsigned-byte 8)
-                                                           :initial-element 0))
+         (sheet (unless pack
+                  (make-array (* 4 sheet-width sheet-height) :element-type '(unsigned-byte 8)
+                                                             :initial-element 0)))
+         (cuts '())                     ; serrée : (colonne rangée x y w h pixels)
          (target (make-instance 'render-target))
          (camera (make-instance 'camera3d))
          (view (make-mat4))
          (pose (make-voxel-pose)))
-    (when (> (max sheet-width sheet-height) 16384)
+    (when (and (not pack) (> (max sheet-width sheet-height) 16384))
       (error "Planche de ~d × ~d pixels : trop grande (moins d'images, STEP plus grand ou CELL plus petit)."
              sheet-width sheet-height))
     (multiple-value-bind (cx cy cz size bottom) (sprite-framing model plan :facing facing :pitch pitch
@@ -180,17 +237,70 @@ deux chemins."
                                   (draw-voxel-model shader renderer pose)))
                               (end-3d)
                               (let ((pixels (read-render-target-rgba target)))
-                                (dotimes (y cell)
-                                  (replace sheet pixels
-                                           :start1 (* 4 (+ (* (+ (* row cell) y) sheet-width) (* column cell)))
-                                           :start2 (* 4 y cell) :end2 (* 4 (1+ y) cell))))))))))
+                                (if pack
+                                    (multiple-value-bind (x y w h) (sprite-trim pixels cell)
+                                      (when x
+                                        (let ((cut (make-array (* 4 w h) :element-type '(unsigned-byte 8))))
+                                          (dotimes (j h)
+                                            (replace cut pixels :start1 (* 4 j w)
+                                                                :start2 (* 4 (+ x (* (+ y j) cell)))
+                                                                :end2 (* 4 (+ x w (* (+ y j) cell)))))
+                                          (push (list column row x y w h cut) cuts))))
+                                    (dotimes (y cell)
+                                      (replace sheet pixels
+                                               :start1 (* 4 (+ (* (+ (* row cell) y) sheet-width) (* column cell)))
+                                               :start2 (* 4 y cell) :end2 (* 4 (1+ y) cell)))))))))))
         (release-render-target target))
       (let ((description (make-pathname :type "lisp" :defaults path)))
         (ensure-directories-exist path)
-        (write-octets (png-octets sheet-width sheet-height sheet) path)
-        (with-open-file (out description :direction :output :if-exists :supersede :external-format :utf-8)
-          (write-string (sprite-description plan (file-namestring path) columns size voxel-size directions) out))
+        (if pack
+            (write-packed-sprites plan path description cuts columns directions cell size bottom voxel-size)
+            (progn
+              (write-octets (png-octets sheet-width sheet-height sheet) path)
+              (with-open-file (out description :direction :output :if-exists :supersede :external-format :utf-8)
+                (write-string (sprite-description plan (file-namestring path) columns size voxel-size directions)
+                              out))))
         (list (namestring path) (namestring description))))))
+
+(defun write-packed-sprites (plan path description images columns directions cell size bottom voxel-size)
+  "Atlas et description d'une planche serrée : IMAGES ((colonne rangée x y w h
+pixels) …), les images rognées ; les doublons exacts partagent leur rectangle."
+  (let ((unique (make-hash-table :test 'equalp))
+        (distinct '()))
+    (dolist (image images)
+      (let ((key (list (fifth image) (sixth image) (seventh image))))
+        (unless (gethash key unique)
+          (setf (gethash key unique) image)
+          (push image distinct))))
+    (setf distinct (nreverse distinct))
+    (multiple-value-bind (places width height)
+        (pack-shelves (mapcar (lambda (image) (list (fifth image) (sixth image))) distinct))
+      (when (> (max width height) 16384)
+        (error "Atlas de ~d × ~d pixels : trop grand." width height))
+      (let ((atlas (make-array (* 4 (max 1 width) (max 1 height)) :element-type '(unsigned-byte 8)
+                                                                   :initial-element 0))
+            (where (make-hash-table :test 'eq))
+            (frames (make-array (* columns directions) :initial-element '(0 0 0 0 0 0))))
+        (loop for image in distinct
+              for (ax ay) in places
+              do (destructuring-bind (column row x y w h pixels) image
+                   (declare (ignore column row x y))
+                   (setf (gethash image where) (list ax ay))
+                   (dotimes (j h)
+                     (replace atlas pixels :start1 (* 4 (+ ax (* (+ ay j) width)))
+                                           :start2 (* 4 j w) :end2 (* 4 (1+ j) w)))))
+        (dolist (image images)
+          (destructuring-bind (column row x y w h pixels) image
+            (destructuring-bind (ax ay) (gethash (gethash (list w h pixels) unique) where)
+              (setf (aref frames (+ (* column directions) row)) (list ax ay w h x y)))))
+        (write-octets (png-octets (max 1 width) (max 1 height) atlas) path)
+        (with-open-file (out description :direction :output :if-exists :supersede :external-format :utf-8)
+          (write-string (sprite-packed-description
+                         plan (file-namestring path) columns directions cell size voxel-size
+                         ;; Le sol (hauteur 0 dans la vue) est à -BOTTOM au-dessus du bas de la case.
+                         (list (floor cell 2) (round (* cell (/ (+ bottom size) size))))
+                         (coerce frames 'list))
+                        out))))))
 
 (defun scene-export-sprites (scene &rest options &key name &allow-other-keys)
   "Planche de sprites du document de SCENE dans exports/ (nom : NAME, sinon

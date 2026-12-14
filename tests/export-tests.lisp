@@ -167,3 +167,81 @@
     (let* ((quads (voxelite::greedy-quads part))
            (polygons (voxelite::quad-polygons quads)))
       (is (some (lambda (polygon) (> (length polygon) 4)) polygons)))))
+
+;;; Décodeur minimal d'un flux DEFLATE à codes fixes (ce qu'écrit DEFLATE-FIXED),
+;;; pour l'aller-retour.
+(defun inflate-fixed (octets)
+  (let ((cursor 0) (out (make-array 0 :element-type '(unsigned-byte 8) :adjustable t :fill-pointer 0)))
+    (labels ((next-bit () (prog1 (ldb (byte 1 (mod cursor 8)) (aref octets (floor cursor 8)))
+                       (incf cursor)))
+             (bits (n) (loop for i below n sum (ash (next-bit) i)))
+             (huffman (n) (loop with code = 0 repeat n do (setf code (logior (ash code 1) (next-bit)))
+                                finally (return code)))
+             (literal ()
+               ;; Codes fixes : 7 bits (256-279), 8 bits (0-143, 280-287), 9 bits (144-255).
+               (let ((c (huffman 7)))
+                 (if (<= c 23) (+ 256 c)
+                     (let ((c (logior (ash c 1) (next-bit))))
+                       (cond ((<= #x30 c #xbf) (- c #x30))
+                             ((<= #xc0 c #xc7) (+ 280 (- c #xc0)))
+                             (t (+ 144 (- (logior (ash c 1) (next-bit)) #x190)))))))))
+      (assert (= 1 (bits 1)))
+      (assert (= 1 (bits 2)))
+      (loop for s = (literal)
+            until (= s 256)
+            do (if (< s 256)
+                   (vector-push-extend s out)
+                   (let* ((code (- s 257))
+                          (length (+ (aref voxelite::+length-bases+ code)
+                                     (bits (aref voxelite::+length-extra+ code))))
+                          (d (huffman 5))
+                          (distance (+ (aref voxelite::+distance-bases+ d)
+                                       (bits (aref voxelite::+distance-extra+ d)))))
+                     (loop repeat length
+                           do (vector-push-extend (aref out (- (fill-pointer out) distance)) out)))))
+      (coerce out '(simple-array (unsigned-byte 8) (*))))))
+
+(test deflate-round-trip
+  (let ((rng (make-rng 7)))
+    (dolist (data (list (make-array 0 :element-type '(unsigned-byte 8))
+                        (make-array 70000 :element-type '(unsigned-byte 8) :initial-element 0)
+                        (let ((a (make-array 5000 :element-type '(unsigned-byte 8))))
+                          (dotimes (i 5000 a) (setf (aref a i) (rng-below rng 256))))
+                        (let ((a (make-array 40000 :element-type '(unsigned-byte 8))))
+                          (dotimes (i 40000 a) (setf (aref a i) (if (< (mod i 300) 120) (mod i 7) 0))))))
+      (let ((packed (voxelite::deflate-fixed data)))
+        (is (equalp data (inflate-fixed packed)))
+        (when (> (length data) 10000)
+          (is (< (length packed) (/ (length data) 10)) "Les zones répétées se compressent."))))))
+
+(test sprite-trim-and-shelves
+  (let ((cell (make-array (* 4 8 8) :element-type '(unsigned-byte 8) :initial-element 0)))
+    (is (null (voxelite::sprite-trim cell 8)) "Case vide.")
+    (setf (aref cell (+ 3 (* 4 (+ 2 (* 3 8))))) 255     ; (2, 3)
+          (aref cell (+ 3 (* 4 (+ 5 (* 6 8))))) 255)    ; (5, 6)
+    (is (equal '(2 3 4 4) (multiple-value-list (voxelite::sprite-trim cell 8)))))
+  (let ((sizes '((10 20) (30 5) (7 7) (12 18) (25 25) (1 1) (40 3))))
+    (multiple-value-bind (places width height) (voxelite::pack-shelves sizes)
+      (let ((rects (mapcar (lambda (p s) (list (first p) (second p) (first s) (second s))) places sizes)))
+        (dolist (r rects)
+          (destructuring-bind (x y w h) r
+            (is (and (>= x 0) (>= y 0) (<= (+ x w) width) (<= (+ y h) height)) "Dans l'atlas.")))
+        (loop for (a . rest) on rects
+              do (dolist (b rest)
+                   (destructuring-bind (ax ay aw ah) a
+                     (destructuring-bind (bx by bw bh) b
+                       (is (or (<= (+ ax aw) bx) (<= (+ bx bw) ax) (<= (+ ay ah) by) (<= (+ by bh) ay))
+                           "Pas de chevauchement.")))))))))
+
+(test packed-sprite-description
+  (let* ((plan '(("marche" nil (0 2) 5 0)))
+         (text (voxelite::sprite-packed-description plan "a.png" 2 5 64 16 0.0625 '(32 60)
+                                                    '((0 0 3 4 10 11) (0 0 0 0 0 0))))
+         (form (with-standard-io-syntax
+                 (let ((*read-eval* nil) (*package* (find-package :keyword)))
+                   (read-from-string text)))))
+    (is (eq :packed (getf form :format)))
+    (is (= 64 (getf form :cell)))
+    (is (equal '(32 60) (getf form :anchor)))
+    (is (equal '((:marche 0 2 5)) (getf form :animations)))
+    (is (equalp #((0 0 3 4 10 11) (0 0 0 0 0 0)) (getf form :frames)))))
