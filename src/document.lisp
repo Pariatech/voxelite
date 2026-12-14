@@ -197,14 +197,17 @@ pour refaire l'aperçu d'une forme pendant un glisser."
 ;;; Fichiers
 
 (defun resolve-model-path (path)
-  "PATH tel quel s'il est absolu, sinon dans *MODELS-DIRECTORY* ; extension .vxl
-ajoutée au besoin."
+  "PATH tel quel s'il est absolu, sinon dans *MODELS-DIRECTORY* (relatif au
+dossier courant) ; extension .vxl ajoutée au besoin. Toujours absolu :
+RENAME-FILE résout un nom relatif depuis le fichier renommé, pas depuis le
+dossier courant."
   (let* ((pathname (pathname path))
          (pathname (if (pathname-type pathname) pathname
                        (make-pathname :type "vxl" :defaults pathname))))
     (if (uiop:absolute-pathname-p pathname)
         pathname
-        (merge-pathnames pathname (uiop:ensure-directory-pathname *models-directory*)))))
+        (merge-pathnames pathname (merge-pathnames (uiop:ensure-directory-pathname *models-directory*)
+                                                   (uiop:getcwd))))))
 
 (defun doc-save (doc &optional path)
   "Enregistre le modèle dans PATH (le fichier du document par défaut, sinon

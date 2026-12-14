@@ -145,6 +145,24 @@
     (is (string= "/models/robot.vxl" (namestring (voxelite::resolve-model-path "robot"))))
     (is (string= "/a/b.vxl" (namestring (voxelite::resolve-model-path "/a/b.vxl"))))))
 
+(test save-in-a-relative-models-directory
+  ;; Le cas de l'éditeur : models/ relatif au dossier courant, sans nom (sans-titre),
+  ;; puis enregistrer de nouveau le même document, puis l'ouvrir et l'enregistrer.
+  (let* ((directory (format nil "voxelite-test-models-~d/" (random 1000000000)))
+         (voxelite::*models-directory* directory)
+         (doc (small-doc)))
+    (unwind-protect
+         (let ((path (voxelite::doc-save doc)))
+           (is (uiop:absolute-pathname-p path))
+           (is (probe-file path))
+           (voxelite::with-edit (doc "a") (voxelite::doc-set-voxel doc (voxelite::doc-part doc) 0 0 0 9))
+           (is (string= path (voxelite::doc-save doc)))
+           (let ((copy (voxelite::open-document "sans-titre")))
+             (is (= 9 (voxel-at copy 0 0 0)))
+             (is (string= path (voxelite::doc-save copy)))))
+      (uiop:delete-directory-tree (uiop:ensure-absolute-pathname directory (uiop:getcwd))
+                                  :validate t :if-does-not-exist :ignore))))
+
 ;;; Outils MCP, sans le thread principal
 
 (test slice-text
