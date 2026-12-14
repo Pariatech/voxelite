@@ -26,6 +26,7 @@
     ((:loop) (:play))
     ((:label "Vitesse") (:speed -1) (:speed-value) (:speed 1))
     ((:set-key) (:delete-key))
+    ((:interp :linear) (:interp :smooth) (:interp :step))
     ((:label "Tourner") (:key-rotate 0) (:key-rotate 1) (:key-rotate 2)))
   "Section Animation, sous la pièce active.")
 

@@ -29,7 +29,8 @@
 ;;; flèches : tourner la pièce active à l'image courante (gauche/droite : Y,
 ;;; haut/bas : X, Page : Z ; Maj : 5°), Alt + flèches / Page : la déplacer ;
 ;;; K : poser une clé, Maj + K : la retirer ; , et . : image précédente,
-;;; suivante (Maj : clé) ; Début / Fin ; Entrée : lecture. Les touches sont
+;;; suivante (Maj : clé) ; I : interpolation de la clé (linéaire, douce,
+;;; palier) ; Début / Fin ; Entrée : lecture. Les touches sont
 ;;; physiques (disposition QWERTY) : Ctrl + W, à la place du Z en AZERTY,
 ;;; annule aussi.
 ;;;
@@ -57,6 +58,11 @@
    (outline-mesh :initform nil :accessor scene-outline-mesh)
    (selection-mesh :initform nil :accessor scene-selection-mesh)
    (gizmo-mesh :initform nil :accessor scene-gizmo-mesh)
+   (gizmo :initform (make-gizmo) :reader scene-gizmo)
+   (gizmo-drag :initform nil :accessor scene-gizmo-drag
+               :documentation "Le glisser d'une poignée du gizmo (GIZMO-DRAG), ou NIL.")
+   (handles-builder :initform (make-mesh-builder +gizmo-quads+) :reader scene-handles-builder)
+   (handles-mesh :initform nil :accessor scene-handles-mesh)
    (symmetry-meshes :initform (vector nil nil nil) :reader scene-symmetry-meshes
                     :documentation "Un maillage dynamique par plan de symétrie.")
    (buffers :initform (make-instance 'panel-buffers) :reader scene-buffers)
@@ -115,6 +121,10 @@ GL) et refait les chunks sales du modèle."
     (setf (scene-selection-mesh scene) (load-mesh (scene-cursor-builder scene) :dynamic t)))
   (unless (scene-gizmo-mesh scene)
     (setf (scene-gizmo-mesh scene) (load-mesh (scene-cursor-builder scene) :dynamic t)))
+  (unless (scene-handles-mesh scene)
+    ;; Plein au chargement (+GIZMO-QUADS+, toujours le même motif d'indices).
+    (build-gizmo-handles (scene-handles-builder scene) (scene-gizmo scene) nil)
+    (setf (scene-handles-mesh scene) (load-mesh (scene-handles-builder scene) :dynamic t)))
   (let ((meshes (scene-symmetry-meshes scene)))
     (dotimes (i 3)
       (unless (aref meshes i)
@@ -138,6 +148,9 @@ GL) et refait les chunks sales du modèle."
   (when (scene-gizmo-mesh scene)
     (unload-mesh (scene-gizmo-mesh scene))
     (setf (scene-gizmo-mesh scene) nil))
+  (when (scene-handles-mesh scene)
+    (unload-mesh (scene-handles-mesh scene))
+    (setf (scene-handles-mesh scene) nil))
   (let ((meshes (scene-symmetry-meshes scene)))
     (dotimes (i 3)
       (when (aref meshes i)
@@ -197,10 +210,66 @@ GL) et refait les chunks sales du modèle."
 (defun active-part-matrix (scene)
   (voxel-pose-matrix (scene-pose scene) (doc-active-part (scene-document scene))))
 
+(defun gizmo-mode-p (doc)
+  "Le gizmo à poignées : en mode Animer, ou avec l'outil Pivot."
+  (or (doc-animating-p doc) (eq (doc-shape doc) :pivot)))
+
+(defun update-gizmo (scene)
+  "Place le gizmo sur le pivot de la pièce active (sauf pendant un glisser) et
+note la poignée sous la souris. Sans allocation."
+  (let* ((doc (scene-document scene))
+         (gizmo (scene-gizmo scene)))
+    (cond ((not (gizmo-mode-p doc)) (setf (gizmo-hover gizmo) nil))
+          ((scene-gizmo-drag scene))
+          (t
+           (let* ((index (doc-active-part doc))
+                  (part (doc-part doc))
+                  (pose (scene-pose scene))
+                  (parent (voxel-part-parent part))
+                  (camera (view-camera (scene-view scene))))
+             (multiple-value-bind (wx wy wz)
+                 (mat4-transform-point (voxel-pose-matrix pose index) (voxel-part-pivot-x part)
+                                       (voxel-part-pivot-y part) (voxel-part-pivot-z part))
+               (gizmo-place gizmo (if (minusp parent) nil (voxel-pose-matrix pose parent)) wx wy wz
+                            (* *gizmo-screen-size*
+                               (max 1f0 (vec3-length (- (camera-x camera) wx) (- (camera-y camera) wy)
+                                                     (- (camera-z camera) wz))))))
+             (setf (gizmo-hover gizmo)
+                   (if (or (mouse-over-panel-p) (scene-dragging scene) (scene-stroke scene))
+                       nil
+                       (multiple-value-call #'gizmo-hit gizmo (mouse-ray scene)))))))))
+
+(defun update-gizmo-mouse (scene)
+  "Glisser une poignée du gizmo. Renvoie vrai si la souris a servi au gizmo."
+  (let ((doc (scene-document scene))
+        (gizmo (scene-gizmo scene))
+        (drag (scene-gizmo-drag scene)))
+    (cond (drag
+           (cond ((key-pressed-p :key-escape)
+                  (end-gizmo-drag doc drag :cancel t)
+                  (setf (scene-gizmo-drag scene) nil)
+                  (say scene "Annulé."))
+                 ((mouse-button-down-p :mouse-button-left)
+                  (multiple-value-call #'update-gizmo-drag doc drag gizmo (mouse-ray scene)
+                    :free (shift-down-p)))
+                 (t
+                  (end-gizmo-drag doc drag)
+                  (setf (scene-gizmo-drag scene) nil)
+                  (say scene (if (ring-handle-p (drag-handle drag)) "Tourné de ~,1f°." "Déplacé de ~,1f.")
+                       (drag-amount drag))))
+           t)
+          ((and (gizmo-hover gizmo) (mouse-button-pressed-p :mouse-button-left) (not (alt-down-p)))
+           (handler-case
+               (setf (scene-gizmo-drag scene)
+                     (multiple-value-call #'begin-gizmo-drag doc gizmo (gizmo-hover gizmo) (mouse-ray scene)))
+             (error (e) (say scene "~a" e)))
+           t))))
+
 (defun update-pick (scene)
   "Vise sous la souris (la pièce active), sauf au-dessus du panneau."
   (let ((pick (scene-pick scene)))
-    (if (or (mouse-over-panel-p) (scene-dragging scene) (doc-animating-p (scene-document scene)))
+    (if (or (mouse-over-panel-p) (scene-dragging scene) (doc-animating-p (scene-document scene))
+            (gizmo-hover (scene-gizmo scene)) (scene-gizmo-drag scene))
         (setf (pick-kind pick) nil)
         (multiple-value-call #'pick-ray pick (doc-part (scene-document scene))
           (active-part-matrix scene) (mouse-ray scene)))))
@@ -264,7 +333,8 @@ GL) et refait les chunks sales du modèle."
   "Clic gauche : panneau, pipette ou trait de l'outil actif."
   (let ((doc (scene-document scene))
         (pick (scene-pick scene)))
-    (cond ((and (doc-animating-p doc) (not (scene-stroke scene)))
+    (cond ((and (not (scene-stroke scene)) (update-gizmo-mouse scene)))
+          ((and (doc-animating-p doc) (not (scene-stroke scene)))
            (update-animation-mouse scene))
           ((scene-stroke scene)
            (if (mouse-button-down-p :mouse-button-left)
@@ -290,6 +360,8 @@ GL) et refait les chunks sales du modèle."
                       (say scene "Hors de la pièce ~a." (voxel-part-name (doc-part doc))))))))))
 
 (defun update-shortcuts (scene)
+  (when (scene-gizmo-drag scene)
+    (return-from update-shortcuts))
   (let ((doc (scene-document scene)))
     (if (command-down-p)
         (cond ((or (and (or (key-pressed-p :key-z :repeat t) (key-pressed-p :key-w :repeat t))
@@ -346,6 +418,10 @@ GL) et refait les chunks sales du modèle."
             (if (shift-down-p) (doc-jump-key doc 1) (doc-set-frame doc (1+ (doc-frame doc)))))
           (when (key-pressed-p :key-home) (doc-set-frame doc 0))
           (when (and (key-pressed-p :key-end) (doc-clip doc)) (doc-set-frame doc (clip-frames (doc-clip doc))))
+          (when (key-pressed-p :key-i)
+            (let ((key (doc-cycle-interpolation doc)))
+              (say scene "Interpolation : ~a." (case (voxel-key-interpolation key)
+                                                  (:linear "linéaire") (:smooth "douce") (t "palier")))))
           (when (key-pressed-p :key-k)
             (if (shift-down-p)
                 (unless (doc-delete-key doc (doc-active-part doc) (doc-frame doc))
@@ -495,6 +571,7 @@ Alt, les flèches déplacent la pièce."
             ((and (scene-stroke scene) (not (eq (stroke-shape (scene-stroke scene)) :voxel)))
              (stroke-thicken (scene-document scene) (scene-stroke scene) (if (plusp wheel) 1 -1)))
             ((not (mouse-over-panel-p)) (view-zoom view wheel))))
+    (update-gizmo scene)
     (update-pick scene)
     (update-editing scene)
     (update-shortcuts scene)
@@ -604,6 +681,15 @@ sinon le repos. Sans allocation."
     (draw-mesh shader (scene-gizmo-mesh scene) (white-texture) (active-part-matrix scene))
     (set-depth-test t)))
 
+(defun draw-handles (scene shader)
+  "Le gizmo à poignées (anneaux, flèches), par-dessus le modèle."
+  (let ((drag (scene-gizmo-drag scene)))
+    (build-gizmo-handles (scene-handles-builder scene) (scene-gizmo scene) (and drag (drag-handle drag)))
+    (update-mesh (scene-handles-mesh scene) (scene-handles-builder scene))
+    (set-depth-test nil)
+    (draw-mesh shader (scene-handles-mesh scene) (white-texture) (gizmo-frame (scene-gizmo scene)))
+    (set-depth-test t)))
+
 (defun draw-symmetry (scene shader)
   "Les plans de symétrie actifs, au milieu de la pièce active."
   (let* ((doc (scene-document scene))
@@ -642,7 +728,9 @@ sinon le repos. Sans allocation."
         (unless (doc-animating-p (scene-document scene))
           (draw-symmetry scene shader)
           (draw-selection scene shader))
-        (draw-gizmo scene shader)
+        (if (gizmo-mode-p (scene-document scene))
+            (draw-handles scene shader)
+            (draw-gizmo scene shader))
         (draw-cursor scene shader)))
     (end-3d)
     (blit-render-target target 0 0 *window-width* *window-height*)
@@ -661,7 +749,7 @@ sinon le repos. Sans allocation."
     (draw-text (cond (fly
                    "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite")
                      ((doc-animating-p (scene-document scene))
-                      "Clic : piece / timeline   Fleches : tourner (Maj : 5)   Alt+fleches : deplacer   K : cle   Maj+K : retirer   , . : image (Maj : cle)   Entree : lecture   T : repos   Ctrl+Z/S/E")
+                      "Clic : piece / timeline   Fleches : tourner (Maj : 5)   Alt+fleches : deplacer   K : cle   Maj+K : retirer   I : courbe   , . : image (Maj : cle)   Entree : lecture   T : repos   Ctrl+Z/S/E")
                      (t
                    "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Espace/Maj+Espace : monter/descendre   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   T : animer   Ctrl+Z/S/N/E"))
                (+ *parts-panel-width* 12) (- *window-height* size 10) size :lightgray)))
@@ -697,7 +785,12 @@ durée. Sans allocation."
                   do (loop for key across (voxel-track-keys track)
                            for kx = (+ x (round (* (time-frame (voxel-key-time key)) step)))
                            do (if active
-                                  (draw-rectangle (- kx 5) (+ y (floor height 2) -5) 11 11 '(250 210 70))
+                                  ;; Jaune : linéaire ; vert : doux ; orange : palier.
+                                  (draw-rectangle (- kx 5) (+ y (floor height 2) -5) 11 11
+                                                  (case (voxel-key-interpolation key)
+                                                    (:smooth '(140 220 120))
+                                                    (:step '(240 140 60))
+                                                    (t '(250 210 70))))
                                   (draw-rectangle (- kx 2) (+ y height -8) 5 5 '(150 154 166)))))
             ;; La tête de lecture.
             (draw-rectangle (+ x (round (* (/ (doc-time doc) (voxel-clip-duration clip)) width)) -1)

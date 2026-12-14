@@ -103,7 +103,8 @@ déplacement + R0·(p − p') − Rk·(p − p')."
                                                                 :offset (list (+ (voxel-key-x key) (- rx kx))
                                                                               (+ (voxel-key-y key) (- ry ky))
                                                                               (+ (voxel-key-z key) (- rz kz)))
-                                                                :rotation (voxel-key-rotation key))))
+                                                                :rotation (voxel-key-rotation key)
+                                                                :interpolation (voxel-key-interpolation key))))
                                       (voxel-track-keys track)))
                            track))))))))
 
@@ -275,18 +276,42 @@ du clip actif : sa piste, sinon le repos."
   (or (doc-clip doc)
       (progn (doc-add-clip doc) (doc-clip doc))))
 
-(defun doc-set-key (doc index frame &key rotation offset (label "Clé"))
+(defun key-at-frame (doc index frame)
+  "La clé de la pièce INDEX à l'image FRAME du clip actif, ou NIL."
+  (let ((clip (doc-clip doc)))
+    (and clip (track-key-at (voxel-clip-track clip (voxel-part-name (voxel-model-part (doc-model doc) index)))
+                            (frame-time frame)))))
+
+(defun segment-interpolation (doc index frame)
+  "Le mode d'interpolation qui vaut à l'image FRAME pour la pièce INDEX : celui
+de la clé à cette image ou de la précédente ; NIL sans clé avant."
+  (let* ((clip (doc-clip doc))
+         (track (and clip (voxel-clip-track clip (voxel-part-name (voxel-model-part (doc-model doc) index)))))
+         (time (+ (frame-time frame) 1f-4))
+         (mode nil))
+    (when track
+      (loop for key across (voxel-track-keys track)
+            while (<= (voxel-key-time key) time)
+            do (setf mode (voxel-key-interpolation key))))
+    mode))
+
+(defun doc-set-key (doc index frame &key rotation offset interpolation (label "Clé"))
   "Pose une image clé de la pièce INDEX à l'image FRAME du clip actif (créé au
-besoin) : ROTATION (quaternion ou liste x y z w) et OFFSET (déplacement x y
-z) ; ce qui n'est pas donné garde la valeur courante de la pièce à cette
-image. Renvoie la clé."
+besoin) : ROTATION (quaternion ou liste x y z w), OFFSET (déplacement x y z)
+et INTERPOLATION (:LINEAR, :SMOOTH, :STEP, jusqu'à la clé suivante) ; ce qui
+n'est pas donné garde la valeur courante de la pièce à cette image (le mode :
+celui de la clé qui y est déjà, sinon celui qui vaut à cette image, sinon
+linéaire). Renvoie la clé."
   (let* ((clip (ensure-clip doc))
          (model (doc-model doc))
          (part (voxel-model-part model index))
          (time (frame-time (max 0 frame))))
     (multiple-value-bind (q x y z) (part-sample doc index time)
       (let ((key (make-voxel-key time :offset (or offset (list x y z))
-                                      :rotation (or rotation q))))
+                                      :rotation (or rotation q)
+                                      :interpolation (or interpolation
+                                                         (segment-interpolation doc index frame)
+                                                         :linear))))
         (with-structure-edit (doc (format nil "~a ~a (image ~d)" label (voxel-part-name part) frame)
                               :deselect nil)
           (setf (aref (voxel-model-clips model) (doc-clip-index doc))
@@ -321,3 +346,18 @@ parent, à l'image courante : une clé posée ou changée."
   (multiple-value-bind (q x y z) (part-sample doc index)
     (declare (ignore q))
     (doc-set-key doc index (doc-frame doc) :offset (list (+ x dx) (+ y dy) (+ z dz)) :label "Déplacer")))
+
+(defun doc-set-interpolation (doc index frame mode)
+  "Le mode MODE (:LINEAR, :SMOOTH, :STEP) pour la clé de la pièce INDEX à
+l'image FRAME, posée au besoin : il vaut jusqu'à la clé suivante."
+  (doc-set-key doc index frame :interpolation mode
+                               :label (case mode (:step "Palier") (:smooth "Doux") (t "Linéaire"))))
+
+(defparameter *interpolation-cycle* '(:linear :smooth :step))
+
+(defun doc-cycle-interpolation (doc &optional (index (doc-active-part doc)))
+  "Mode suivant (linéaire, doux, palier) pour la clé de l'image courante."
+  (let* ((frame (doc-frame doc))
+         (mode (or (segment-interpolation doc index frame) :linear)))
+    (doc-set-interpolation doc index frame
+                           (or (second (member mode *interpolation-cycle*)) (first *interpolation-cycle*)))))

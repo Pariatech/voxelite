@@ -143,9 +143,21 @@ Chaque outil passe par `call-in-main-thread` et par les commandes du §2.4 : une
 3. ✅ **Outils complets** : formes, remplissage, symétrie, sélection et presse-papiers ; `voxel_shape`, `voxel_palette`, `voxel_select`. → *premier jalon utilisable.*
 4. ✅ **Pièces** : arbre de pièces, pivots, gizmo, panneau ; `voxel_part`. Le gizmo montre le pivot (repère X Y Z) ; on le place d'un clic (outil Pivot) ou par `voxel_part`, on déplace la pièce par Alt + flèches. Renommer et la rotation de repos passent par `voxel_part` (pas encore de champ texte).
 5. ✅ **Export OBJ puis glTF** (pose de repos). Couleurs par une texture palette 256 × 1 (aussi pour glTF, plutôt que des couleurs par sommet : lue partout). Nœuds glTF à l'origine du pivot : translation = décalage + pivot − pivot du parent, sommets − pivot.
-6. ✅ **Animation** : clips, timeline, images clés, lecture ; export glTF des animations ; `voxel_keyframe`. Une clé donne la rotation de la pièce autour de son pivot (elle remplace celle de repos) et un déplacement ajouté au décalage ; l'éditeur compte en images (24 par seconde). Mode Animer (T) : la vue montre la pose, clic sur une pièce pour l'activer, flèches pour la tourner (une clé posée à l'image courante). glTF : deux canaux par pièce animée, clés complétées en 0 et à la fin, boucle dans `extras` ; vérifié dans Blender. Pas encore de gizmo de rotation à la souris ni de courbes autres que linéaires.
+6. ✅ **Animation** : clips, timeline, images clés, lecture ; export glTF des animations ; `voxel_keyframe`. Une clé donne la rotation de la pièce autour de son pivot (elle remplace celle de repos) et un déplacement ajouté au décalage ; l'éditeur compte en images (24 par seconde). Mode Animer (T) : la vue montre la pose, clic sur une pièce pour l'activer, flèches pour la tourner (une clé posée à l'image courante). glTF : deux canaux par pièce animée, clés complétées en 0 et à la fin, boucle dans `extras` ; vérifié dans Blender. Ensuite : gizmo à poignées (anneaux pour tourner, flèches pour déplacer, autour du pivot, aux axes du parent ; crans de 15° et d'un voxel, Maj : libre ; Échap annule ; en mode Animer il pose une clé, au repos avec l'outil Pivot il règle rotation et décalage de repos) et interpolation par clé (droite, douce, palier ; glTF : clés gardées en LINEAR ou STEP, sinon échantillonnées à chaque image).
 7. **Planches de sprites** et chargement d'un modèle dans rogue-dungeon-crawler (validation du module game-kit en conditions réelles).
 8. **`.vox`** import et export.
+
+### À faire plus tard (animation)
+
+Proposé, pas encore fait, à peu près du plus utile au moins urgent :
+- **Pose miroir** : copier la pose d'une pièce sur sa jumelle (bras-g ↔ bras-d), et décaler d'une demi-boucle : un cycle de marche en deux clés.
+- **Rotation libre au gizmo** : tirer le centre blanc tourne la pièce comme une boule (trackball).
+- **Courbes lisses à travers les clés** : Catmull-Rom pour le déplacement, squad pour la rotation (plus d'arrêt à chaque clé) ; export échantillonné ou en CUBICSPLINE avec tangentes.
+- **Clés sur la timeline** : les glisser pour changer leur image, copier-coller une clé ou une pose.
+- **Pelures d'oignon** : poses des images voisines en transparence.
+- **Fermer la boucle** : garder la dernière image égale à la première (option), ou avertir si elles diffèrent.
+- **Angles affichés** : rotation X Y Z de la pièce active à l'image courante, dans le panneau.
+- **Éditeur de courbes** (tangentes à la main) : beaucoup d'interface, en dernier.
 
 ## 10. Tests
 

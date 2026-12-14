@@ -107,7 +107,9 @@
                                                     (ht "frame" (time-frame (voxel-key-time key))
                                                         "offset" (list (voxel-key-x key) (voxel-key-y key)
                                                                        (voxel-key-z key))
-                                                        "rotation" (coerce (voxel-key-rotation key) 'list)))
+                                                        "rotation" (coerce (voxel-key-rotation key) 'list)
+                                                        "interpolation" (string-downcase
+                                                                         (voxel-key-interpolation key))))
                                             (voxel-track-keys track))))
                     (voxel-clip-tracks clip))))
 
@@ -487,6 +489,8 @@ propriété). Renvoie la pièce en JSON (voir voxel_info)."
      (frame "frame" "integer" "set, delete, show : image (24 par seconde, 0 au début). Par défaut, l'image courante.")
      (rotation "rotation" "array" "set : rotation de la pièce autour de son pivot à cette image, dans le repère du parent : [x, y, z] en degrés (X, puis Y, puis Z) ou [x, y, z, w]. Elle remplace la rotation de repos ([0, 0, 0] : non tournée). Par défaut, la valeur actuelle à cette image.")
      (offset "offset" "array" "set : déplacement [x, y, z] (voxels, repère du parent) ajouté au décalage de repos ; [0, 0, 0] : en place. Par défaut, la valeur actuelle.")
+     (interpolation "interpolation" "string" "set : mode jusqu'à la clé suivante : linear (droit), smooth (départ et arrivée adoucis) ou step (palier : la pièce saute à la clé suivante). Par défaut, celui de la clé déjà là, sinon celui qui vaut à cette image."
+                    :enum ("linear" "smooth" "step"))
      (name "name" "string" "set_clip : nouveau nom.")
      (frames "frames" "integer" "create_clip, set_clip : durée en images (24 par défaut).")
      (loop-mode "loop" "string" "create_clip, set_clip : yes (boucle, par défaut à la création) ou no."
@@ -509,7 +513,11 @@ d'historique. Renvoie le clip en JSON (pistes et clés) et l'état de lecture."
           ((string= action "set")
            (doc-set-key doc (or index (doc-active-part doc)) (target-frame)
                         :rotation (and rotation (parse-rotation rotation))
-                        :offset (and offset (parse-numbers offset "offset" 3)))
+                        :offset (and offset (parse-numbers offset "offset" 3))
+                        :interpolation (and interpolation
+                                            (cdr (assoc interpolation '(("linear" . :linear) ("smooth" . :smooth)
+                                                                        ("step" . :step))
+                                                        :test #'string=))))
            (setf (doc-animating-p doc) t)
            (doc-set-frame doc (target-frame)))
           ((string= action "delete")

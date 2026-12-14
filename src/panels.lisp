@@ -111,6 +111,7 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
     (:set-key "Clé")
     (:delete-key "Retirer")
     (:key-rotate (case (second item) (0 "X") (1 "Y") (t "Z")))
+    (:interp (case (second item) (:linear "Droit") (:smooth "Doux") (t "Palier")))
     (:label (second item))))
 
 (defun panel-item-active-p (doc item)
@@ -123,6 +124,8 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
     (:animate (doc-animating-p doc))
     (:loop (let ((clip (doc-clip doc))) (and clip (voxel-clip-loop-p clip))))
     (:play (doc-playing-p doc))
+    (:interp (and (doc-clip doc)
+                  (eq (second item) (segment-interpolation doc (doc-active-part doc) (doc-frame doc)))))
     ((:clip :clip-name :new-clip :delete-clip :duration :duration-value :speed :speed-value
       :set-key :delete-key :key-rotate)
      nil)
@@ -158,6 +161,8 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
     (:set-key (setf (doc-animating-p doc) t)
               (doc-set-key doc (doc-active-part doc) (doc-frame doc)))
     (:delete-key (doc-delete-key doc (doc-active-part doc) (doc-frame doc)))
+    (:interp (setf (doc-animating-p doc) t)
+             (doc-set-interpolation doc (doc-active-part doc) (doc-frame doc) (second item)))
     (:key-rotate (setf (doc-animating-p doc) t)
                  (doc-key-rotate doc (second item) (* (if (shift-down-p) -1 1) *key-rotation-step*)))
     ((:label :brush-size :size-value :clip-name :duration-value :speed-value) nil)))

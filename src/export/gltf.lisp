@@ -12,10 +12,44 @@
 ;;; SCALE : taille d'un voxel. Les pièces cachées sont exportées, cachées
 ;;; seulement dans l'éditeur.
 ;;; Chaque clip devient une animation : par pièce animée, deux canaux
-;;; (translation et rotation du nœud) d'interpolation linéaire, qui partagent
-;;; les temps des clés ; une clé est ajoutée en 0 et à la fin du clip s'il n'y
-;;; en a pas, pour que l'animation dure tout le clip. La boucle va dans
-;;; « extras ».
+;;; (translation et rotation du nœud) qui partagent les mêmes temps. Une piste
+;;; toute linéaire (ou toute en paliers) garde ses clés, en LINEAR (ou STEP) ;
+;;; une clé est ajoutée en 0 et à la fin du clip s'il n'y en a pas, pour que
+;;; l'animation dure tout le clip. Une piste qui mêle les modes, ou en a de
+;;; doux (que glTF ne connaît pas), est échantillonnée à chaque image
+;;; (*ANIMATION-FPS*), en LINEAR, avec un échantillon juste avant chaque fin de
+;;; palier. La boucle va dans « extras ».
+
+(defparameter *step-epsilon* 1f-3 "Avance, en secondes, de l'échantillon qui termine un palier.")
+
+(defun track-export-samples (track duration)
+  "Échantillons d'une piste pour glTF : l'interpolation (\"LINEAR\" ou \"STEP\")
+et une liste de (temps dx dy dz qx qy qz qw)."
+  (let* ((keys (coerce (voxel-track-keys track) 'list))
+         (modes (remove-duplicates (mapcar #'voxel-key-interpolation (butlast keys))))
+         (q (make-quat)))
+    (flet ((sample (time)
+             (multiple-value-bind (x y z) (voxel-track-sample track (float time 1f0) q)
+               (list* (float time 1f0) x y z (coerce q 'list))))
+           (key-sample (time key)
+             (list* (float time 1f0) (voxel-key-x key) (voxel-key-y key) (voxel-key-z key)
+                    (coerce (voxel-key-rotation key) 'list))))
+      (if (or (null modes) (equal modes '(:linear)) (equal modes '(:step)))
+          (values (if (equal modes '(:step)) "STEP" "LINEAR")
+                  (append (and (plusp (voxel-key-time (first keys)))
+                               (list (key-sample 0f0 (first keys))))
+                          (mapcar (lambda (k) (key-sample (voxel-key-time k) k)) keys)
+                          (and (< (voxel-key-time (car (last keys))) duration)
+                               (list (key-sample duration (car (last keys)))))))
+          (let ((times (loop for f from 0 to (max 1 (time-frame duration))
+                             collect (min duration (frame-time f)))))
+            ;; Fin d'un palier : la valeur d'avant tient jusqu'à juste avant la clé.
+            (loop for (a b) on keys
+                  when (and b (eq (voxel-key-interpolation a) :step))
+                    do (push (- (voxel-key-time b) *step-epsilon*) times))
+            (values "LINEAR"
+                    (mapcar #'sample (remove-duplicates (sort times #'<)
+                                                        :test (lambda (u v) (< (abs (- u v)) 1f-5))))))))))
 
 (defun float-octets (values)
   "Les flottants VALUES en float32 petit-boutiste."
@@ -132,14 +166,12 @@ bornes des positions (min max, listes de 3)."
                            do (let* ((part (aref parts node))
                                      (parent (voxel-part-parent part))
                                      (parent-part (and (>= parent 0) (aref parts parent)))
-                                     (keys (coerce (voxel-track-keys track) 'list))
                                      (duration (voxel-clip-duration clip))
-                                     (samples (append (and (plusp (voxel-key-time (first keys)))
-                                                           (list (cons 0f0 (first keys))))
-                                                      (mapcar (lambda (k) (cons (voxel-key-time k) k)) keys)
-                                                      (and (< (voxel-key-time (car (last keys))) duration)
-                                                           (list (cons duration (car (last keys)))))))
-                                     (times (mapcar #'car samples))
+                                     (interpolation nil)
+                                     (samples (multiple-value-bind (mode list) (track-export-samples track duration)
+                                                (setf interpolation mode)
+                                                list))
+                                     (times (mapcar #'first samples))
                                      (base (list (- (+ (voxel-part-offset-x part) (voxel-part-pivot-x part))
                                                     (if parent-part (voxel-part-pivot-x parent-part) 0f0))
                                                  (- (+ (voxel-part-offset-y part) (voxel-part-pivot-y part))
@@ -151,21 +183,21 @@ bornes des positions (min max, listes de 3)."
                                                           "max" (list (car (last times)))))
                                      (translation
                                        (add-accessor (add-view (float-octets
-                                                                (loop for (nil . k) in samples
-                                                                      append (list (* scale (+ (first base) (voxel-key-x k)))
-                                                                                   (* scale (+ (second base) (voxel-key-y k)))
-                                                                                   (* scale (+ (third base) (voxel-key-z k)))))))
+                                                                (loop for (nil x y z) in samples
+                                                                      append (list (* scale (+ (first base) x))
+                                                                                   (* scale (+ (second base) y))
+                                                                                   (* scale (+ (third base) z))))))
                                                      5126 (length times) "VEC3"))
                                      (rotation
                                        (add-accessor (add-view (float-octets
-                                                                (loop for (nil . k) in samples
-                                                                      append (coerce (voxel-key-rotation k) 'list))))
+                                                                (loop for sample in samples
+                                                                      append (nthcdr 4 sample))))
                                                      5126 (length times) "VEC4")))
-                                (push (ht "input" input "output" translation "interpolation" "LINEAR") samplers)
+                                (push (ht "input" input "output" translation "interpolation" interpolation) samplers)
                                 (push (ht "sampler" (1- (length samplers))
                                           "target" (ht "node" node "path" "translation"))
                                       channels)
-                                (push (ht "input" input "output" rotation "interpolation" "LINEAR") samplers)
+                                (push (ht "input" input "output" rotation "interpolation" interpolation) samplers)
                                 (push (ht "sampler" (1- (length samplers))
                                           "target" (ht "node" node "path" "rotation"))
                                       channels)))
