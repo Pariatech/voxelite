@@ -204,7 +204,7 @@ nombre de voxels changés."
      (pitch "pitch" "number" "Pour sprites : degrés de la caméra au-dessus de l'horizon (0 par défaut : base au bas des cases).")
      (facing "facing" "string" "Pour sprites : l'avant du modèle (+z par défaut)." :enum ("+z" "-z" "+x" "-x"))
      (voxel-size "voxel_size" "number" "Pour sprites : taille d'un voxel en mètres dans le jeu (0,0625 par défaut).")
-     (directions "directions" "integer" "Pour sprites : 8 rangées de directions (par défaut, sans miroir : l'arme reste dans la bonne main) ou 5.")
+     (directions "directions" "integer" "Pour sprites : 8 rangées de directions (par défaut, sans miroir : l'arme reste dans la bonne main), 16 (tout le tour de 22,5° en 22,5°, sans miroir) ou 5.")
      (pack "pack" "boolean" "Pour sprites : planche serrée (images rognées, sans doublons, rangées en atlas ; le .lisp donne le rectangle et la place de chaque image). Pas lue par rogue-dungeon-crawler.")
      (scale "scale" "number" "Pour export : taille d'un voxel dans le fichier (1 par défaut).")
      (path "path" "string" "Fichier .vxl (relatif : dans models/). Pour open, et save sous un autre nom.")

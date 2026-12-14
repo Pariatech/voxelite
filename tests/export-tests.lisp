@@ -245,3 +245,17 @@
     (is (equal '(32 60) (getf form :anchor)))
     (is (equal '((:marche 0 2 5)) (getf form :animations)))
     (is (equalp #((0 0 3 4 10 11) (0 0 0 0 0 0)) (getf form :frames)))))
+
+(test sixteen-directions
+  ;; 16 rangées de 22,5° : la rangée 4 regarde comme la rangée 2 de 8 (la droite).
+  (is (every (lambda (a b) (< (abs (- a b)) 1e-5))
+             (multiple-value-list (voxelite::sprite-camera-basis 4 :+z 0 16))
+             (multiple-value-list (voxelite::sprite-camera-basis 2 :+z 0 8))))
+  ;; La rangée 1 : à mi-chemin entre la face et le trois quarts.
+  (multiple-value-bind (bx by bz) (voxelite::sprite-camera-basis 1 :+z 0 16)
+    (declare (ignore by))
+    (is (< (abs (- (atan bz bx) (+ (/ pi 2) (/ pi 8)))) 1e-5)))
+  (is (= 16 (length (voxelite::direction-names 16))))
+  (is (string= "22,5° par la droite" (second (voxelite::direction-names 16))))
+  (let ((text (voxelite::sprite-description '(("marche" nil (0) 5 0)) "a.png" 1 16 0.0625 16)))
+    (is (search ":rows 16" text))))

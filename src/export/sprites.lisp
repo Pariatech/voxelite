@@ -26,13 +26,21 @@
 
 (defparameter *sprite-directions* 8
   "Rangées de directions par défaut : 8 (tout le tour, sans miroir : une arme
-reste dans la bonne main) ou 5 (de face à dos par la droite ; le jeu fait les
-3 autres en miroir).")
+reste dans la bonne main), 16 (tout le tour, de 22,5° en 22,5°, sans miroir) ou
+5 (de face à dos par la droite ; le jeu fait les 3 autres en miroir).")
+
+(defun direction-step (directions)
+  "Angle entre deux rangées : 22,5° pour 16 directions, 45° sinon."
+  (if (= directions 16) (/ pi 8) (/ pi 4)))
 
 (defun direction-names (directions)
-  (subseq '("face" "trois quarts droit" "droite" "trois quarts dos" "dos"
-            "trois quarts dos gauche" "gauche" "trois quarts gauche")
-          0 directions))
+  (if (= directions 16)
+      (cons "face" (loop for k from 1 below 16
+                         collect (format nil "~a° par la droite"
+                                         (substitute #\, #\. (format nil "~,1f" (* k 22.5)))))) 
+      (subseq '("face" "trois quarts droit" "droite" "trois quarts dos" "dos"
+                "trois quarts dos gauche" "gauche" "trois quarts gauche")
+              0 directions)))
 (defparameter *sprite-game-fps* 60 "Images par seconde du jeu (pour les ticks par image).")
 (defparameter *sprite-light* '(-0.45f0 1f0 0.6f0)
   "Vers la lumière, dans le repère de la caméra (droite, haut, vers la caméra).")
@@ -67,10 +75,10 @@ qui ne boucle pas garde sa dernière image. Sans clip : une seule image de repos
 (defun sprite-columns (plan)
   (reduce #'+ plan :key (lambda (entry) (length (third entry)))))
 
-(defun sprite-camera-basis (row facing pitch)
-  "Pour la rangée ROW : la direction vers la caméra (x y z), la droite et le
-haut de l'image, en valeurs multiples (9 nombres)."
-  (let* ((a (+ (facing-angle facing) (* row (/ pi 4))))
+(defun sprite-camera-basis (row facing pitch &optional (directions *sprite-directions*))
+  "Pour la rangée ROW (sur DIRECTIONS) : la direction vers la caméra (x y z), la
+droite et le haut de l'image, en valeurs multiples (9 nombres)."
+  (let* ((a (+ (facing-angle facing) (* row (direction-step directions))))
          (p (* pitch (/ pi 180)))
          (bx (float (* (cos a) (cos p)) 1f0)) (by (float (sin p) 1f0)) (bz (float (* (sin a) (cos p)) 1f0)))
     ;; Droite = regard × haut du monde ; haut = droite × regard.
@@ -94,7 +102,7 @@ rotation) et le côté de la case, en voxels. MARGIN : voxels de marge."
               (voxel-pose-evaluate! pose model clip (frame-time frame))
               (multiple-value-bind (a0 b0 c0 a1 b1 c1) (voxel-model-bounds model pose)
                 (dotimes (row directions)
-                  (multiple-value-bind (bx by bz rx ry rz ux uy uz) (sprite-camera-basis row facing pitch)
+                  (multiple-value-bind (bx by bz rx ry rz ux uy uz) (sprite-camera-basis row facing pitch directions)
                     (declare (ignore bx by bz))
                     (dolist (x (list a0 a1))
                       (dolist (y (list b0 b1))
@@ -187,11 +195,11 @@ planche de sprites PNG dans PATH, et sa description dans le même nom en .lisp.
 CLIPS : noms des clips (tous par défaut) ; STEP : une image de la planche toutes
 les STEP images ; CELL : côté d'une case en pixels ; PITCH : degrés au-dessus
 de l'horizon ; FACING : :+Z :-Z :+X :-X, l'avant du modèle ; VOXEL-SIZE :
-taille d'un voxel en mètres dans le jeu ; DIRECTIONS : 8 rangées (tout le tour)
-ou 5 (de face à dos par la droite, le jeu fait le reste en miroir) ; PACK :
+taille d'un voxel en mètres dans le jeu ; DIRECTIONS : 8 ou 16 rangées (tout le
+tour) ou 5 (de face à dos par la droite, le jeu fait le reste en miroir) ; PACK :
 planche serrée (images rognées, sans doublons, rangées en atlas). Thread
 principal (GPU). Renvoie les deux chemins."
-  (assert (member directions '(5 8)) () "Directions : 5 ou 8, pas ~a." directions)
+  (assert (member directions '(5 8 16)) () "Directions : 5, 8 ou 16, pas ~a." directions)
   (let* ((plan (sprite-plan model :clips clips :step step))
          (columns (sprite-columns plan))
          (sheet-width (* columns cell))
@@ -220,7 +228,7 @@ principal (GPU). Renvoie les deux chemins."
                        do (voxel-pose-evaluate! pose model clip (frame-time frame))
                           (dotimes (row directions)
                             (multiple-value-bind (bx by bz rx ry rz ux uy uz)
-                                (sprite-camera-basis row facing pitch)
+                                (sprite-camera-basis row facing pitch directions)
                               (let ((distance (* 4 size)))
                                 (mat4-look-at! view (+ cx (* distance bx)) (+ cy (* distance by))
                                                (+ cz (* distance bz)) cx cy cz 0f0 1f0 0f0))
