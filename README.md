@@ -88,6 +88,7 @@ Le modèle de démonstration (`models/demo.vxl`) s'ouvre au démarrage. Les mod�
 | Alt + flèches | déplacer la pièce active d'un voxel (Maj : d'un bloc) |
 | Ctrl + Z, Ctrl + Maj + Z (ou Ctrl + Y) | annuler, rétablir (Ctrl + W sur un clavier AZERTY) |
 | Ctrl + S, Ctrl + N | enregistrer, nouveau modèle (dans un nouvel onglet) |
+| Ctrl + Maj + S | enregistrer sous : choisir le dossier comme pour ouvrir, taper le nom, Entrée (une seconde Entrée pour remplacer un fichier) ; Ctrl + S fait de même pour un modèle jamais enregistré |
 | Ctrl + O | ouvrir un modèle : parcourir les dossiers (Entrée ou clic : entrer, ouvrir ; Retour arrière : dossier parent), taper pour filtrer ; Échap : fermer |
 | Clic sur le nom du modèle (en haut à droite) | le renommer (Entrée : valider, Échap : annuler) ; renomme aussi son fichier |
 | Ctrl + Tab, Ctrl + Maj + Tab (ou Ctrl + Page bas/haut) | onglet suivant, précédent |

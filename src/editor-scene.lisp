@@ -433,6 +433,9 @@ note la poignée sous la souris. Sans allocation."
                (unless (scene-stroke scene)
                  (let ((label (doc-undo doc)))
                    (say scene (if label "Annulé : ~a" "Rien à annuler.") label))))
+              ((and (key-pressed-p :key-s) (or (shift-down-p) (null (doc-path doc))))
+               ;; Maj, ou modèle sans fichier : Enregistrer sous.
+               (unless (scene-stroke scene) (begin-save-dialog scene)))
               ((key-pressed-p :key-s)
                (handler-case (say scene "Enregistré : ~a" (file-namestring (doc-save doc)))
                  (error (e) (say scene "Échec de l'enregistrement : ~a" e))))
@@ -762,7 +765,13 @@ ailleurs : renommer ; Échap : annuler."
 ;;; Fenêtre Ouvrir (Ctrl + O) : naviguer dans les dossiers, filtrer par la saisie
 
 (defclass file-dialog ()
-  ((directory :initform nil :accessor file-dialog-directory :documentation "Dossier affiché (absolu).")
+  ((mode :initform :open :initarg :mode :accessor file-dialog-mode
+         :documentation ":open (Ouvrir) ou :save (Enregistrer sous : la saisie est le nom).")
+   (confirm :initform nil :accessor file-dialog-confirm
+            :documentation "Enregistrer sous : le fichier existant à remplacer si Entrée est refaite.")
+   (note :initform nil :accessor file-dialog-note
+         :documentation "Message en bas de la fenêtre (refus, confirmation), ou NIL.")
+   (directory :initform nil :accessor file-dialog-directory :documentation "Dossier affiché (absolu).")
    (title :initform "" :accessor file-dialog-title :documentation "Son chemin, raccourci pour l'affichage.")
    (names :initform nil :accessor file-dialog-names :documentation "Entrées du dossier (DIRECTORY-ENTRIES).")
    (filter :initform (make-array 32 :element-type 'character :fill-pointer 0 :adjustable t)
@@ -771,13 +780,15 @@ ailleurs : renommer ; Échap : annuler."
    (opened :initform #() :accessor file-dialog-opened :documentation "Vrai si déjà ouvert dans un onglet.")
    (selected :initform 0 :accessor file-dialog-selected)
    (scroll :initform 0 :accessor file-dialog-scroll))
-  (:documentation "La fenêtre Ouvrir (une classe : se redéfinit à chaud)."))
+  (:documentation "La fenêtre Ouvrir ou Enregistrer sous (une classe : se redéfinit à chaud)."))
 
 (defparameter *open-dialog-rows* 12 "Lignes visibles de la fenêtre Ouvrir.")
 
 (defun open-dialog-refilter (scene dialog)
   "Recalcule la liste depuis le filtre (pas à chaque image : à chaque saisie)."
-  (let* ((matches (filter-entries (file-dialog-names dialog) (file-dialog-filter dialog)))
+  (let* ((matches (filter-entries (file-dialog-names dialog)
+                                  ;; Enregistrer sous : la saisie est le nom, pas un filtre.
+                                  (if (eq (file-dialog-mode dialog) :save) "" (file-dialog-filter dialog))))
          (tabs (scene-tabs scene)))
     (setf (file-dialog-matches dialog) matches
           (file-dialog-opened dialog)
@@ -810,30 +821,77 @@ pour tenir dans WIDTH pixels."
       (let ((entries (directory-entries directory)))
         (setf (file-dialog-directory dialog) (uiop:ensure-directory-pathname directory)
               (file-dialog-names dialog) entries
-              (fill-pointer (file-dialog-filter dialog)) 0)
+              (file-dialog-confirm dialog) nil)
+        (when (eq (file-dialog-mode dialog) :open)  ; Enregistrer sous garde le nom
+          (setf (fill-pointer (file-dialog-filter dialog)) 0))
         (multiple-value-bind (x y width height row size) (open-dialog-layout)
           (declare (ignore x y height row))
           (setf (file-dialog-title dialog) (short-directory-title directory (- width 24) size)))
         (open-dialog-refilter scene dialog))
     (error (e) (say scene "Dossier illisible : ~a" e))))
 
-(defun open-dialog-choose (scene dialog entry)
-  "Entre dans un dossier, ou ouvre le modèle (la fenêtre se ferme)."
-  (if (eq (second entry) :file)
-      (progn (end-open-dialog scene)
-             (open-model scene (namestring (third entry))))
-      (open-dialog-enter scene dialog (third entry))))
+(defun set-dialog-name (dialog name)
+  (let ((buffer (file-dialog-filter dialog)))
+    (setf (fill-pointer buffer) 0
+          (file-dialog-confirm dialog) nil
+          (file-dialog-note dialog) nil)
+    (loop for char across name do (vector-push-extend char buffer))))
 
-(defun begin-open-dialog (scene)
+(defun open-dialog-choose (scene dialog entry)
+  "Entre dans un dossier ; un modèle : l'ouvre (la fenêtre se ferme), ou, pour
+Enregistrer sous, prend son nom."
+  (cond ((not (eq (second entry) :file))
+         (open-dialog-enter scene dialog (third entry)))
+        ((eq (file-dialog-mode dialog) :save)
+         (set-dialog-name dialog (first entry)))
+        (t
+         (end-open-dialog scene)
+         (open-model scene (namestring (third entry))))))
+
+(defun save-dialog-commit (scene dialog)
+  "Enregistre le modèle actif sous le nom saisi, dans le dossier affiché. Un
+fichier existant : demande d'abord confirmation (Entrée à nouveau) ; refuse un
+fichier ouvert dans un autre onglet."
+  (let ((doc (scene-document scene)))
+    (handler-case
+        (let* ((target (model-file-in (file-dialog-directory dialog) (file-dialog-filter dialog)))
+               (name (namestring target))
+               (tabs (scene-tabs scene))
+               (other (tab-find tabs name)))
+          (cond ((and other (not (eq (tab-document (tab-at tabs other)) doc)))
+                 (setf (file-dialog-note dialog)
+                       (format nil "~a est ouvert dans un autre onglet." (file-namestring target))))
+                ((and (probe-file target)
+                      (not (equal name (doc-path doc)))
+                      (not (equal name (file-dialog-confirm dialog))))
+                 (setf (file-dialog-confirm dialog) name
+                       (file-dialog-note dialog)
+                       (format nil "~a existe : Entrée pour le remplacer." (file-namestring target))))
+                (t
+                 (end-open-dialog scene)
+                 (doc-save doc target)
+                 (say scene "Enregistré : ~a" (doc-title doc)))))
+      (error (e) (setf (file-dialog-note dialog) (princ-to-string e))))))
+
+(defun begin-file-dialog (scene mode)
   (when (scene-title-edit scene) (commit-title-edit scene))
-  (loop while (next-char))                ; le o de Ctrl + O ne filtre pas
-  (let* ((dialog (make-instance 'file-dialog))
+  (loop while (next-char))                ; la lettre du raccourci ne compte pas
+  (let* ((dialog (make-instance 'file-dialog :mode mode))
          (path (doc-path (scene-document scene)))
          (start (or (and path (uiop:pathname-directory-pathname path))
                     (models-directory))))
+    (when (and (eq mode :save) path)
+      (set-dialog-name dialog (pathname-name path)))
     (open-dialog-enter scene dialog (if (uiop:directory-exists-p start) start (models-directory)))
     (setf *game-text-input* t
           (scene-open-dialog scene) dialog)))
+
+(defun begin-open-dialog (scene)
+  (begin-file-dialog scene :open))
+
+(defun begin-save-dialog (scene)
+  "Enregistrer sous : même fenêtre ; la saisie est le nom du fichier."
+  (begin-file-dialog scene :save))
 
 (defun end-open-dialog (scene)
   (setf *game-text-input* nil
@@ -896,6 +954,8 @@ molette : défiler ; Échap ou clic dehors : fermer."
               (open-dialog-enter scene dialog (uiop:pathname-parent-directory-pathname dir))
               (return-from update-open-dialog)))))
     (when changed
+      (setf (file-dialog-confirm dialog) nil
+            (file-dialog-note dialog) nil)
       (open-dialog-refilter scene dialog)
       (setf count (length (file-dialog-matches dialog))))
     (flet ((move (delta)
@@ -916,9 +976,12 @@ molette : défiler ; Échap ou clic dehors : fermer."
       (multiple-value-bind (x y width height) (open-dialog-layout)
         (cond ((key-pressed-p :key-escape) (end-open-dialog scene))
               ((or (key-pressed-p :key-enter) (key-pressed-p :key-kp-enter))
-               (when (plusp count)
-                 (open-dialog-choose scene dialog
-                                     (svref (file-dialog-matches dialog) (file-dialog-selected dialog)))))
+               (cond ((and (eq (file-dialog-mode dialog) :save)
+                           (plusp (length (string-trim " " (file-dialog-filter dialog)))))
+                      (save-dialog-commit scene dialog))
+                     ((plusp count)
+                      (open-dialog-choose scene dialog
+                                          (svref (file-dialog-matches dialog) (file-dialog-selected dialog))))))
               ((mouse-button-pressed-p :mouse-button-left)
                (cond ((not (and (<= x (mouse-x) (+ x width)) (<= y (mouse-y) (+ y height))))
                       (end-open-dialog scene))
@@ -943,9 +1006,14 @@ molette : défiler ; Échap ou clic dehors : fermer."
         (let ((fy (+ y row 8))
               (filter (file-dialog-filter dialog)))
           (draw-rectangle (+ x pad -4) (- fy 3) (- width (* 2 pad) -8) (+ size 6) '(55 60 72))
-          (if (zerop (length filter))
-              (draw-text "Filtrer : taper une partie du nom" (+ x pad) fy size '(140 145 160))
-              (draw-text filter (+ x pad) fy size :white))
+          (cond ((eq (file-dialog-mode dialog) :save)
+                 ;; Le nom du fichier, suivi de son extension en gris.
+                 (draw-text filter (+ x pad) fy size :white)
+                 (draw-text (if (zerop (length filter)) "Nom du modèle" ".vxl")
+                            (+ x pad (measure-text filter size) 6) fy size '(140 145 160)))
+                ((zerop (length filter))
+                 (draw-text "Filtrer : taper une partie du nom" (+ x pad) fy size '(140 145 160)))
+                (t (draw-text filter (+ x pad) fy size :white)))
           (when (< (mod *frame* 60) 36)
             (draw-rectangle (+ x pad (measure-text filter size) 2) fy 2 size '(230 230 230))))
         ;; Liste.
@@ -955,7 +1023,10 @@ molette : défiler ; Échap ou clic dehors : fermer."
                   for index = (+ i scroll)
                   while (< index count)
                   do (let ((ry (+ list-y (* i row))))
-                       (cond ((= index (file-dialog-selected dialog))
+                       (cond ((and (= index (file-dialog-selected dialog))
+                                   ;; Enregistrer sous avec un nom : Entrée enregistre.
+                                   (not (and (eq (file-dialog-mode dialog) :save)
+                                             (plusp (length (file-dialog-filter dialog))))))
                               (draw-rectangle (+ x 4) ry (- width 8) row '(68 110 180)))
                              ((eql hover i)
                               (draw-rectangle (+ x 4) ry (- width 8) row '(52 56 68))))
@@ -971,8 +1042,16 @@ molette : défiler ; Échap ou clic dehors : fermer."
                  (thumb (max 12 (floor (* track *open-dialog-rows*) count)))
                  (ty (+ list-y (floor (* (- track thumb) scroll) (- count *open-dialog-rows*)))))
             (draw-rectangle (- (+ x width) 6) ty 3 thumb '(120 125 140))))
-        (draw-text "Entrée : ouvrir   Retour arrière : dossier parent   Échap : fermer" (+ x pad) (- (+ y height) size pad)
-                   (max 10 (floor (* size 3) 4)) '(150 150 160))))))
+        (let ((small (max 10 (floor (* size 3) 4)))
+              (fy (- (+ y height) size pad)))
+          (cond ((file-dialog-note dialog)
+                 (draw-text (file-dialog-note dialog) (+ x pad) fy small :orange))
+                ((eq (file-dialog-mode dialog) :save)
+                 (draw-text "Enregistrer sous : Entrée   Retour arrière (vide) : dossier parent   Échap : fermer"
+                            (+ x pad) fy small '(150 150 160)))
+                (t
+                 (draw-text "Entrée : ouvrir   Retour arrière : dossier parent   Échap : fermer"
+                            (+ x pad) fy small '(150 150 160)))))))))
 
 ;;; Barre d'onglets, en haut de la vue, entre les panneaux
 

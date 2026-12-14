@@ -105,3 +105,10 @@
       (is (equalp '(".." "Héros/") (map 'list #'first (voxelite::filter-entries entries "hé")))))
     (is (equal '("..") (mapcar #'first (voxelite::directory-entries sub))))
     (uiop:delete-directory-tree dir :validate t)))
+
+(test model-file-in-checks-the-name
+  (is (equal "/tmp/a/orc rouge.vxl"
+             (namestring (voxelite::model-file-in "/tmp/a/" " orc rouge "))))
+  (is (equal "/tmp/a/orc.vxl" (namestring (voxelite::model-file-in "/tmp/a" "orc"))))
+  (signals error (voxelite::model-file-in "/tmp/a/" ""))
+  (signals error (voxelite::model-file-in "/tmp/a/" "../orc")))

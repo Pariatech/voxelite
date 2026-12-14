@@ -274,6 +274,17 @@ l'ordre alphabétique ; les dossiers et fichiers cachés (point) sont omis."
   "Caractère permis dans le nom d'un modèle : lettres, chiffres, - _ et espace."
   (or (alphanumericp char) (find char "-_ ")))
 
+(defun model-file-in (directory name)
+  "Chemin du modèle NAME (sans extension, espaces autour retirés) dans
+DIRECTORY. Refuse un nom vide ou avec d'autres caractères que lettres,
+chiffres, - _ et espace."
+  (let ((name (string-trim " " name)))
+    (when (zerop (length name))
+      (error "Nom vide."))
+    (unless (every #'model-name-char-p name)
+      (error "Nom ~s : lettres, chiffres, - _ et espace seulement." name))
+    (make-pathname :name name :type "vxl" :defaults (uiop:ensure-directory-pathname directory))))
+
 (defun doc-rename (doc name)
   "Renomme le modèle en NAME (sans extension) : son fichier .vxl, s'il existe
 déjà sur le disque, est renommé dans le même dossier ; sinon le prochain
