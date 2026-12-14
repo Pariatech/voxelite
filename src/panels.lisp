@@ -18,7 +18,7 @@
 
 (defun text-item-p (item)
   "Vrai pour un élément du panneau qui s'affiche sans être un bouton."
-  (member (first item) '(:label :brush-size :size-value)))
+  (member (first item) '(:label :brush-size :size-value :clip-name :duration-value :speed-value)))
 (defparameter *panel-rows*
   '(((:tool :place) (:tool :erase) (:tool :paint))
     ((:shape :voxel) (:shape :line) (:shape :box))
@@ -49,7 +49,7 @@ x y-titre y-boutons hauteur-bouton y-palette côté-case y-infos taille-texte."
 
 (defun panel-item-weight (item)
   "Part de la largeur d'une rangée : un libellé prend deux fois plus qu'un bouton."
-  (if (eq (first item) :label) 4 2))
+  (if (member (first item) '(:label :clip-name)) 4 2))
 
 
 (defmacro do-button-rows ((item bx by bw bh) (rows x y width button) &body body)
@@ -94,6 +94,23 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
     (:parent (if (minusp (second item)) "<" ">"))
     (:size (if (minusp (third item)) "-" "+"))
     (:size-value (svref *number-labels* (part-size (doc-part doc) (second item))))
+    (:animate "Animer")
+    (:clip (if (minusp (second item)) "<" ">"))
+    (:clip-name (let ((clip (doc-clip doc))) (if clip (voxel-clip-name clip) "aucun clip")))
+    (:new-clip "Nouveau")
+    (:delete-clip "Supprimer")
+    (:duration (if (minusp (second item)) "-" "+"))
+    (:duration-value (let ((clip (doc-clip doc)))
+                       (cond ((null clip) "-")
+                             ((<= (clip-frames clip) 256) (svref *number-labels* (clip-frames clip)))
+                             (t "256+"))))
+    (:loop "Boucle")
+    (:play "Lecture")
+    (:speed (if (minusp (second item)) "-" "+"))
+    (:speed-value (svref *speed-labels* (doc-speed doc)))
+    (:set-key "Clé")
+    (:delete-key "Retirer")
+    (:key-rotate (case (second item) (0 "X") (1 "Y") (t "Z")))
     (:label (second item))))
 
 (defun panel-item-active-p (doc item)
@@ -103,6 +120,12 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
     (:hollow (doc-hollow-p doc))
     (:symmetry (member (second item) (doc-symmetry doc)))
     (:isolate (doc-isolated-p doc))
+    (:animate (doc-animating-p doc))
+    (:loop (let ((clip (doc-clip doc))) (and clip (voxel-clip-loop-p clip))))
+    (:play (doc-playing-p doc))
+    ((:clip :clip-name :new-clip :delete-clip :duration :duration-value :speed :speed-value
+      :set-key :delete-key :key-rotate)
+     nil)
     ((:rotate :flip :part :brush :brush-size :label :new-part :new-child :delete-part
       :parent :size :size-value)
      nil)))
@@ -123,7 +146,21 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
     (:isolate (doc-toggle-isolate doc))
     (:parent (doc-cycle-parent doc (second item)))
     (:size (doc-step-size doc (second item) (* (third item) (if (shift-down-p) 8 1))))
-    ((:label :brush-size :size-value) nil)))
+    (:animate (doc-toggle-animate doc))
+    (:clip (doc-set-active-clip doc (+ (or (doc-clip-index doc) 0) (second item))))
+    (:new-clip (doc-add-clip doc))
+    (:delete-clip (doc-delete-clip doc))
+    (:duration (doc-step-duration doc (* (second item) (if (shift-down-p) 8 1))))
+    (:loop (let ((clip (or (doc-clip doc) (error "Pas de clip."))))
+             (doc-set-clip doc nil :loop (not (voxel-clip-loop-p clip)))))
+    (:play (doc-toggle-play doc))
+    (:speed (setf (doc-speed doc) (max 0 (min (1- (length *speeds*)) (+ (doc-speed doc) (second item))))))
+    (:set-key (setf (doc-animating-p doc) t)
+              (doc-set-key doc (doc-active-part doc) (doc-frame doc)))
+    (:delete-key (doc-delete-key doc (doc-active-part doc) (doc-frame doc)))
+    (:key-rotate (setf (doc-animating-p doc) t)
+                 (doc-key-rotate doc (second item) (* (if (shift-down-p) -1 1) *key-rotation-step*)))
+    ((:label :brush-size :size-value :clip-name :duration-value :speed-value) nil)))
 
 (defun mouse-over-panel-p ()
   "Vrai au-dessus d'un des deux panneaux (outils à droite, pièces à gauche)."

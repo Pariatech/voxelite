@@ -14,7 +14,7 @@
 ;;; instantané de l'arbre avant et après (STRUCTURE-SNAPSHOT : les objets pièces
 ;;; et leurs propriétés, pas leurs voxels) et le restaure. Une pièce
 ;;; redimensionnée est un nouvel objet : l'ancien, avec ses voxels, reste dans
-;;; l'instantané d'avant.
+;;; l'instantané d'avant. Les clips d'animation sont dans le même instantané.
 ;;;
 ;;; L'historique est plafonné en octets (*HISTORY-BYTE-LIMIT*) : au-delà, les
 ;;; entrées les plus anciennes sont oubliées.
@@ -42,31 +42,39 @@ STRUCTURE-SNAPSHOT, ou NIL."))
   (:documentation "Une modification annulable d'un coup."))
 
 (defun structure-snapshot (model)
-  "L'arbre des pièces de MODEL : pour chaque pièce, l'objet et ses propriétés
-(nom, parent, pivot, décalage, rotation, visibilité)."
-  (map 'vector (lambda (part)
-                 (list part (voxel-part-name part) (voxel-part-parent part)
-                       (voxel-part-pivot-x part) (voxel-part-pivot-y part) (voxel-part-pivot-z part)
-                       (voxel-part-offset-x part) (voxel-part-offset-y part) (voxel-part-offset-z part)
-                       (copy-seq (voxel-part-rotation part)) (voxel-part-visible-p part)))
-       (voxel-model-parts model)))
+  "L'arbre des pièces de MODEL et ses clips : (pièces . clips). Pour chaque
+pièce, l'objet et ses propriétés (nom, parent, pivot, décalage, rotation,
+visibilité) ; les clips sont des valeurs (jamais changés en place) : la liste
+des objets suffit."
+  (cons (map 'vector (lambda (part)
+                       (list part (voxel-part-name part) (voxel-part-parent part)
+                             (voxel-part-pivot-x part) (voxel-part-pivot-y part) (voxel-part-pivot-z part)
+                             (voxel-part-offset-x part) (voxel-part-offset-y part) (voxel-part-offset-z part)
+                             (copy-seq (voxel-part-rotation part)) (voxel-part-visible-p part)))
+             (voxel-model-parts model))
+        (coerce (voxel-model-clips model) 'list)))
 
 (defun restore-structure (model snapshot)
-  "Remet l'arbre des pièces de MODEL dans l'état SNAPSHOT."
-  (let ((parts (voxel-model-parts model)))
+  "Remet l'arbre des pièces et les clips de MODEL dans l'état SNAPSHOT."
+  (let ((parts (voxel-model-parts model))
+        (clips (voxel-model-clips model)))
     (setf (fill-pointer parts) 0)
-    (loop for (part name parent px py pz ox oy oz rotation visible) across snapshot
+    (loop for (part name parent px py pz ox oy oz rotation visible) across (car snapshot)
           do (setf (voxel-part-name part) name (voxel-part-parent part) parent
                    (voxel-part-pivot-x part) px (voxel-part-pivot-y part) py (voxel-part-pivot-z part) pz
                    (voxel-part-offset-x part) ox (voxel-part-offset-y part) oy
                    (voxel-part-offset-z part) oz (voxel-part-visible-p part) visible)
              (replace (voxel-part-rotation part) rotation)
-             (vector-push-extend part parts)))
+             (vector-push-extend part parts))
+    (setf (fill-pointer clips) 0)
+    (dolist (clip (cdr snapshot)) (vector-push-extend clip clips)))
   model)
 
 (defun structure-equal-p (a b)
-  (and (= (length a) (length b))
-       (every (lambda (x y) (and (eq (first x) (first y)) (equalp (rest x) (rest y)))) a b)))
+  (and (= (length (car a)) (length (car b)))
+       (every (lambda (x y) (and (eq (first x) (first y)) (equalp (rest x) (rest y)))) (car a) (car b))
+       (= (length (cdr a)) (length (cdr b)))
+       (every #'eq (cdr a) (cdr b))))
 
 (defun edit-change-count (edit)
   (+ (if (edit-structure edit) 1 0)
@@ -81,10 +89,11 @@ STRUCTURE-SNAPSHOT, ou NIL."))
   (+ 64 (* 6 (edit-change-count edit))
      (let ((structure (edit-structure edit)))
        (if structure
-           (+ (* 128 (length (car structure)))
+           (+ (* 128 (length (car (car structure))))
+              (* 256 (length (cdr (car structure))))
               ;; Les pièces d'un seul côté (retirées ou remplacées) gardent leurs voxels.
-              (loop for side in (list (car structure) (cdr structure))
-                    for other in (list (cdr structure) (car structure))
+              (loop for side in (list (car (car structure)) (car (cdr structure)))
+                    for other in (list (car (cdr structure)) (car (car structure)))
                     sum (loop for entry across side
                               unless (find (first entry) other :key #'first)
                                 sum (length (voxel-part-voxels (first entry))))))

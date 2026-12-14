@@ -48,12 +48,12 @@ Un second programme à côté du shader PS1 : couleur du sommet × (ambiante + l
 
 ### 3.5 Modèles voxel (`voxel-model.lisp`)
 
-- `voxel-model` : palette (256 × ARGB en `(unsigned-byte 32)`), pièces ; les clips viendront au jalon 6.
+- `voxel-model` : palette (256 × ARGB en `(unsigned-byte 32)`), pièces, clips.
 - `voxel-part` : nom, parent, taille (w h d ≤ 256), voxels en `(simple-array (unsigned-byte 8) (*))` (index de palette), pivot (en voxels, peut être demi-entier), décalage au repos dans le parent.
 - `voxel-clip` : nom, durée, boucle ; par pièce, des pistes d'images clés (temps, translation, quaternion).
 - Lecture/écriture du format `.vxl` (§6), dans `voxel-file.lisp` ; `voxel-part-raycast` pour viser.
 - Maillage : chunks de 16³ par pièce : au pire (damier) 12 288 faces, sous les 16 384 quads d'un maillage, donc jamais de débordement. Faces cachées éliminées, AO par sommet à partir des 3 voisins de chaque coin, dans la pièce seulement.
-- `voxel-pose` : matrices par pièce, préallouées. `voxel-pose-rest!` (pose de repos) au jalon 1 ; `pose-evaluate! pose model clip time` au jalon 6.
+- `voxel-pose` : matrices par pièce, préallouées. `voxel-pose-rest!` (pose de repos) ; `voxel-pose-evaluate! pose model clip time` (pose animée, sans allocation).
 - `voxel-renderer` (maillages GPU des chunks, `voxel-renderer-sync`) et `draw-voxel-model shader renderer pose root-matrix`.
 
 La grille de `grid.lisp` n'est pas reprise : elle est faite pour les mondes (types de cellules, escaliers, collisions), alors qu'une pièce n'a besoin que d'un octet par voxel et d'un maillage avec AO.
@@ -143,7 +143,7 @@ Chaque outil passe par `call-in-main-thread` et par les commandes du §2.4 : une
 3. ✅ **Outils complets** : formes, remplissage, symétrie, sélection et presse-papiers ; `voxel_shape`, `voxel_palette`, `voxel_select`. → *premier jalon utilisable.*
 4. ✅ **Pièces** : arbre de pièces, pivots, gizmo, panneau ; `voxel_part`. Le gizmo montre le pivot (repère X Y Z) ; on le place d'un clic (outil Pivot) ou par `voxel_part`, on déplace la pièce par Alt + flèches. Renommer et la rotation de repos passent par `voxel_part` (pas encore de champ texte).
 5. ✅ **Export OBJ puis glTF** (pose de repos). Couleurs par une texture palette 256 × 1 (aussi pour glTF, plutôt que des couleurs par sommet : lue partout). Nœuds glTF à l'origine du pivot : translation = décalage + pivot − pivot du parent, sommets − pivot.
-6. **Animation** : clips, timeline, images clés, lecture ; export glTF des animations ; `voxel_keyframe`.
+6. ✅ **Animation** : clips, timeline, images clés, lecture ; export glTF des animations ; `voxel_keyframe`. Une clé donne la rotation de la pièce autour de son pivot (elle remplace celle de repos) et un déplacement ajouté au décalage ; l'éditeur compte en images (24 par seconde). Mode Animer (T) : la vue montre la pose, clic sur une pièce pour l'activer, flèches pour la tourner (une clé posée à l'image courante). glTF : deux canaux par pièce animée, clés complétées en 0 et à la fin, boucle dans `extras` ; vérifié dans Blender. Pas encore de gizmo de rotation à la souris ni de courbes autres que linéaires.
 7. **Planches de sprites** et chargement d'un modèle dans rogue-dungeon-crawler (validation du module game-kit en conditions réelles).
 8. **`.vox`** import et export.
 

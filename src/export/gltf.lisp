@@ -11,6 +11,11 @@
 ;;; est la texture palette (256 × 1, filtrage au plus proche), dans le fichier.
 ;;; SCALE : taille d'un voxel. Les pièces cachées sont exportées, cachées
 ;;; seulement dans l'éditeur.
+;;; Chaque clip devient une animation : par pièce animée, deux canaux
+;;; (translation et rotation du nœud) d'interpolation linéaire, qui partagent
+;;; les temps des clés ; une clé est ajoutée en 0 et à la fin du clip s'il n'y
+;;; en a pas, pour que l'animation dure tout le clip. La boucle va dans
+;;; « extras ».
 
 (defun float-octets (values)
   "Les flottants VALUES en float32 petit-boutiste."
@@ -116,6 +121,62 @@ bornes des positions (min max, listes de 3)."
                                 (append (and children (list "children" children))
                                         (and (aref mesh-of i) (list "mesh" (aref mesh-of i)))))
                          nodes))))
+      ;; Les animations.
+      (let ((animations '()))
+        (loop for clip across (voxel-model-clips model)
+              do (let ((channels '()) (samplers '()))
+                   (loop for track across (voxel-clip-tracks clip)
+                         for node = (position (voxel-track-part track) parts
+                                              :key #'voxel-part-name :test #'string=)
+                         when node
+                           do (let* ((part (aref parts node))
+                                     (parent (voxel-part-parent part))
+                                     (parent-part (and (>= parent 0) (aref parts parent)))
+                                     (keys (coerce (voxel-track-keys track) 'list))
+                                     (duration (voxel-clip-duration clip))
+                                     (samples (append (and (plusp (voxel-key-time (first keys)))
+                                                           (list (cons 0f0 (first keys))))
+                                                      (mapcar (lambda (k) (cons (voxel-key-time k) k)) keys)
+                                                      (and (< (voxel-key-time (car (last keys))) duration)
+                                                           (list (cons duration (car (last keys)))))))
+                                     (times (mapcar #'car samples))
+                                     (base (list (- (+ (voxel-part-offset-x part) (voxel-part-pivot-x part))
+                                                    (if parent-part (voxel-part-pivot-x parent-part) 0f0))
+                                                 (- (+ (voxel-part-offset-y part) (voxel-part-pivot-y part))
+                                                    (if parent-part (voxel-part-pivot-y parent-part) 0f0))
+                                                 (- (+ (voxel-part-offset-z part) (voxel-part-pivot-z part))
+                                                    (if parent-part (voxel-part-pivot-z parent-part) 0f0))))
+                                     (input (add-accessor (add-view (float-octets times)) 5126 (length times)
+                                                          "SCALAR" "min" (list (first times))
+                                                          "max" (list (car (last times)))))
+                                     (translation
+                                       (add-accessor (add-view (float-octets
+                                                                (loop for (nil . k) in samples
+                                                                      append (list (* scale (+ (first base) (voxel-key-x k)))
+                                                                                   (* scale (+ (second base) (voxel-key-y k)))
+                                                                                   (* scale (+ (third base) (voxel-key-z k)))))))
+                                                     5126 (length times) "VEC3"))
+                                     (rotation
+                                       (add-accessor (add-view (float-octets
+                                                                (loop for (nil . k) in samples
+                                                                      append (coerce (voxel-key-rotation k) 'list))))
+                                                     5126 (length times) "VEC4")))
+                                (push (ht "input" input "output" translation "interpolation" "LINEAR") samplers)
+                                (push (ht "sampler" (1- (length samplers))
+                                          "target" (ht "node" node "path" "translation"))
+                                      channels)
+                                (push (ht "input" input "output" rotation "interpolation" "LINEAR") samplers)
+                                (push (ht "sampler" (1- (length samplers))
+                                          "target" (ht "node" node "path" "rotation"))
+                                      channels)))
+                   (when channels
+                     (push (ht "name" (voxel-clip-name clip)
+                               "channels" (reverse channels)
+                               "samplers" (reverse samplers)
+                               "extras" (ht "loop" (json-value (voxel-clip-loop-p clip))
+                                            "duration" (voxel-clip-duration clip)))
+                           animations))))
+        (setf animations (reverse animations))
       ;; La texture palette.
       (let ((image-view (add-view (palette-png (voxel-model-palette model)))))
         (let* ((json (ht "asset" (ht "version" "2.0" "generator" "voxelite")
@@ -134,6 +195,8 @@ bornes des positions (min max, listes de 3)."
                          "accessors" (reverse accessors)
                          "bufferViews" (reverse buffer-views)
                          "buffers" (list (ht "byteLength" (length bin)))))
+               (json (progn (when animations (setf (gethash "animations" json) animations))
+                            json))
                (json-octets (pad-octets (sb-ext:string-to-octets
                                          (with-output-to-string (s) (yason:encode json s))
                                          :external-format :utf-8)
@@ -143,7 +206,7 @@ bornes des positions (min max, listes de 3)."
           (write-octets (concat-octets (u32-le #x46546c67) (u32-le 2) (u32-le total)
                                        (u32-le (length json-octets)) (u32-le #x4e4f534a) json-octets
                                        (u32-le (length bin-octets)) (u32-le #x004e4942) bin-octets)
-                        path))))
+                        path)))))
     (namestring path)))
 
 (defun doc-export (doc format &optional name (scale 1))

@@ -23,7 +23,13 @@
 ;;; précédente, suivante ; Ctrl/Cmd + Z : annuler ; Ctrl/Cmd + Maj + Z ou
 ;;; Ctrl/Cmd + Y : rétablir ; Ctrl/Cmd + S : enregistrer ; Ctrl/Cmd + N : nouveau
 ;;; modèle (+ Maj : abandonner les modifications) ; Ctrl/Cmd + E : exporter
-;;; en OBJ et glTF dans exports/. Les touches sont
+;;; en OBJ et glTF dans exports/.
+;;; Animation : T (ou le bouton Animer) : la vue montre la pose du clip actif ;
+;;; clic : pièce sous la souris, ou image sur la timeline (glisser) ;
+;;; flèches : tourner la pièce active à l'image courante (gauche/droite : Y,
+;;; haut/bas : X, Page : Z ; Maj : 5°), Alt + flèches / Page : la déplacer ;
+;;; K : poser une clé, Maj + K : la retirer ; , et . : image précédente,
+;;; suivante (Maj : clé) ; Début / Fin ; Entrée : lecture. Les touches sont
 ;;; physiques (disposition QWERTY) : Ctrl + W, à la place du Z en AZERTY,
 ;;; annule aussi.
 ;;;
@@ -56,6 +62,8 @@
    (buffers :initform (make-instance 'panel-buffers) :reader scene-buffers)
    (message :initform nil :accessor scene-message)
    (message-time :initform 0f0 :accessor scene-message-time :type single-float)
+   (scrubbing :initform nil :accessor scene-scrubbing
+              :documentation "Vrai pendant un glisser sur la timeline.")
    (dragging :initform nil :accessor scene-dragging
              :documentation "NIL, :ORBIT ou :PAN pendant un glisser de la vue.")))
 
@@ -112,7 +120,7 @@ GL) et refait les chunks sales du modèle."
       (unless (aref meshes i)
         (setf (aref meshes i) (load-mesh (scene-cursor-builder scene) :dynamic t)))))
   (voxel-renderer-sync (scene-renderer scene) (scene-model scene))
-  (voxel-pose-rest! (scene-pose scene) (scene-model scene)))
+  (update-pose scene))
 
 (defun unload-meshes (scene)
   (when (scene-grid-mesh scene)
@@ -157,7 +165,7 @@ GL) et refait les chunks sales du modèle."
   (set-document scene (make-document :model (make-demo-model))))
 
 (defun frame-model (scene)
-  (voxel-pose-rest! (scene-pose scene) (scene-model scene))
+  (update-pose scene)
   (multiple-value-call #'view-frame (scene-view scene)
     (voxel-model-bounds (scene-model scene) (scene-pose scene))))
 
@@ -192,16 +200,73 @@ GL) et refait les chunks sales du modèle."
 (defun update-pick (scene)
   "Vise sous la souris (la pièce active), sauf au-dessus du panneau."
   (let ((pick (scene-pick scene)))
-    (if (or (mouse-over-panel-p) (scene-dragging scene))
+    (if (or (mouse-over-panel-p) (scene-dragging scene) (doc-animating-p (scene-document scene)))
         (setf (pick-kind pick) nil)
         (multiple-value-call #'pick-ray pick (doc-part (scene-document scene))
           (active-part-matrix scene) (mouse-ray scene)))))
+
+(defun part-under-mouse (scene)
+  "Index de la pièce visible sous la souris, dans la pose affichée, ou NIL."
+  (let* ((doc (scene-document scene))
+         (model (doc-model doc))
+         (pick (scene-pick scene))
+         (best nil) (best-distance 0f0))
+    (multiple-value-bind (ox oy oz dx dy dz) (mouse-ray scene)
+      (dotimes (i (voxel-model-part-count model))
+        (let ((part (voxel-model-part model i)))
+          (when (if (doc-isolated-p doc) (= i (doc-active-part doc)) (voxel-part-visible-p part))
+            (multiple-value-bind (px py pz rx ry rz)
+                (ray-to-part pick (voxel-pose-matrix (scene-pose scene) i) ox oy oz dx dy dz)
+              (multiple-value-bind (hit distance) (voxel-part-raycast part px py pz rx ry rz *pick-distance*)
+                (when (and hit (or (null best) (< distance best-distance)))
+                  (setf best i best-distance distance))))))))
+    best))
+
+(defun timeline-layout ()
+  "Case de la timeline, en bas de la vue : x y largeur hauteur taille-texte."
+  (let* ((size (max 12 (text-size 30)))
+         (hud (text-size 20))
+         (height (+ size 8))
+         (x (+ *parts-panel-width* 16))
+         (width (- (panel-x) x 16))
+         (y (- *window-height* hud 20 height)))
+    (values x y width height size)))
+
+(defun mouse-over-timeline-p ()
+  (multiple-value-bind (x y width height) (timeline-layout)
+    (point-in-rect-p (mouse-x) (mouse-y) (- x 6) (- y 4) (+ width 12) (+ height 8))))
+
+(defun timeline-frame (clip mx)
+  (multiple-value-bind (x y width) (timeline-layout)
+    (declare (ignore y))
+    (round (* (/ (float (- mx x) 1f0) (max 1 width)) (clip-frames clip)))))
+
+(defun update-animation-mouse (scene)
+  "Mode Animer : clic sur le panneau, la timeline (glisser) ou une pièce."
+  (let ((doc (scene-document scene)))
+    (cond ((scene-scrubbing scene)
+           (if (and (mouse-button-down-p :mouse-button-left) (doc-clip doc))
+               (doc-set-frame doc (timeline-frame (doc-clip doc) (mouse-x)))
+               (setf (scene-scrubbing scene) nil)))
+          ((mouse-button-pressed-p :mouse-button-left)
+           (cond ((mouse-over-panel-p)
+                  (handler-case (if (mouse-over-parts-panel-p)
+                                    (parts-panel-click doc (mouse-x) (mouse-y))
+                                    (panel-click doc (mouse-x) (mouse-y)))
+                    (error (e) (say scene "~a" e))))
+                 ((and (doc-clip doc) (mouse-over-timeline-p))
+                  (setf (scene-scrubbing scene) t)
+                  (doc-set-frame doc (timeline-frame (doc-clip doc) (mouse-x))))
+                 (t (let ((index (part-under-mouse scene)))
+                      (when index (doc-set-active-part doc index)))))))))
 
 (defun update-editing (scene)
   "Clic gauche : panneau, pipette ou trait de l'outil actif."
   (let ((doc (scene-document scene))
         (pick (scene-pick scene)))
-    (cond ((scene-stroke scene)
+    (cond ((and (doc-animating-p doc) (not (scene-stroke scene)))
+           (update-animation-mouse scene))
+          ((scene-stroke scene)
            (if (mouse-button-down-p :mouse-button-left)
                (multiple-value-call #'continue-stroke doc (scene-stroke scene) pick
                  (active-part-matrix scene) (mouse-ray scene))
@@ -260,6 +325,54 @@ GL) et refait les chunks sales du modèle."
                (let ((count (doc-cut doc)))
                  (say scene (if count "Coupé : ~d voxel~:p." "Rien de sélectionné.") count)))
               ((key-pressed-p :key-v) (paste-here scene)))
+        (if (doc-animating-p doc)
+            (update-animation-keys scene)
+            (update-edit-keys scene)))
+    (when (and (key-pressed-p :key-t) (not (command-down-p)) (not (scene-stroke scene)))
+      (doc-toggle-animate doc)
+      (say scene (if (doc-animating-p doc) "Animation : T pour revenir au repos." "Pose de repos.")))))
+
+(defun update-animation-keys (scene)
+  "Mode Animer : image, lecture, clés, tourner et déplacer la pièce active."
+  (let ((doc (scene-document scene)))
+    (handler-case
+        (let ((degrees (if (shift-down-p) 5 *key-rotation-step*)))
+          (when (or (key-pressed-p :key-enter) (key-pressed-p :key-kp-enter))
+            (if (doc-clip doc) (doc-toggle-play doc) (say scene "Pas de clip : K pose une clé et en crée un.")))
+          (when (key-pressed-p :key-escape) (setf (doc-playing-p doc) nil))
+          (when (key-pressed-p :key-comma :repeat t)
+            (if (shift-down-p) (doc-jump-key doc -1) (doc-set-frame doc (1- (doc-frame doc)))))
+          (when (key-pressed-p :key-period :repeat t)
+            (if (shift-down-p) (doc-jump-key doc 1) (doc-set-frame doc (1+ (doc-frame doc)))))
+          (when (key-pressed-p :key-home) (doc-set-frame doc 0))
+          (when (and (key-pressed-p :key-end) (doc-clip doc)) (doc-set-frame doc (clip-frames (doc-clip doc))))
+          (when (key-pressed-p :key-k)
+            (if (shift-down-p)
+                (unless (doc-delete-key doc (doc-active-part doc) (doc-frame doc))
+                  (say scene "Pas de clé ici pour ~a." (voxel-part-name (doc-part doc))))
+                (doc-set-key doc (doc-active-part doc) (doc-frame doc))))
+          (if (alt-down-p)
+              (let ((step (if (shift-down-p) 8 1)))
+                (multiple-value-bind (fx fz rx rz) (view-axes (scene-view scene))
+                  (flet ((move (dx dy dz) (doc-key-move doc (* step dx) (* step dy) (* step dz))))
+                    (when (key-pressed-p :key-up :repeat t) (move fx 0 fz))
+                    (when (key-pressed-p :key-down :repeat t) (move (- fx) 0 (- fz)))
+                    (when (key-pressed-p :key-right :repeat t) (move rx 0 rz))
+                    (when (key-pressed-p :key-left :repeat t) (move (- rx) 0 (- rz)))
+                    (when (key-pressed-p :key-page-up :repeat t) (move 0 1 0))
+                    (when (key-pressed-p :key-page-down :repeat t) (move 0 -1 0)))))
+              (progn
+                (when (key-pressed-p :key-left :repeat t) (doc-key-rotate doc 1 (- degrees)))
+                (when (key-pressed-p :key-right :repeat t) (doc-key-rotate doc 1 degrees))
+                (when (key-pressed-p :key-up :repeat t) (doc-key-rotate doc 0 (- degrees)))
+                (when (key-pressed-p :key-down :repeat t) (doc-key-rotate doc 0 degrees))
+                (when (key-pressed-p :key-page-up :repeat t) (doc-key-rotate doc 2 degrees))
+                (when (key-pressed-p :key-page-down :repeat t) (doc-key-rotate doc 2 (- degrees))))))
+      (error (e) (say scene "~a" e)))))
+
+(defun update-edit-keys (scene)
+  "Hors du mode Animer : action, forme, pinceau, symétrie, sélection, couleur."
+  (let ((doc (scene-document scene)))
         (progn
           (when (key-pressed-p :key-b) (setf (doc-tool doc) :place))
           (when (key-pressed-p :key-e) (setf (doc-tool doc) :erase))
@@ -284,7 +397,7 @@ GL) et refait les chunks sales du modèle."
           (when (key-pressed-p :key-left-bracket :repeat t)
             (setf (doc-color doc) (1+ (mod (- (doc-color doc) 2) 255))))
           (when (key-pressed-p :key-right-bracket :repeat t)
-            (setf (doc-color doc) (1+ (mod (doc-color doc) 255))))))))
+            (setf (doc-color doc) (1+ (mod (doc-color doc) 255)))))))
 
 (defun new-model (scene force)
   "Ctrl + N : nouveau modèle d'une pièce de *DEFAULT-PART-SIZE* ; refuse
@@ -382,7 +495,6 @@ Alt, les flèches déplacent la pièce."
             ((and (scene-stroke scene) (not (eq (stroke-shape (scene-stroke scene)) :voxel)))
              (stroke-thicken (scene-document scene) (scene-stroke scene) (if (plusp wheel) 1 -1)))
             ((not (mouse-over-panel-p)) (view-zoom view wheel))))
-    (voxel-pose-rest! (scene-pose scene) (scene-model scene))
     (update-pick scene)
     (update-editing scene)
     (update-shortcuts scene)
@@ -408,10 +520,18 @@ Alt, les flèches déplacent la pièce."
     (when (or (key-pressed-p :key-tab) (key-pressed-p :key-escape))
       (leave-fly scene))))
 
+(defun update-pose (scene)
+  "La pose affichée : celle du clip actif à l'image courante en mode Animer,
+sinon le repos. Sans allocation."
+  (let ((doc (scene-document scene)))
+    (voxel-pose-evaluate! (scene-pose scene) (doc-model doc) (doc-pose-clip doc) (doc-time doc))))
+
 (defmethod scene-update ((scene editor-scene) dt)
   (when (plusp (scene-message-time scene))
     (when (<= (decf (scene-message-time scene) (float dt 1f0)) 0f0)
       (setf (scene-message scene) nil)))
+  (doc-advance (scene-document scene) dt)
+  (update-pose scene)
   (if (eq (view-mode (scene-view scene)) :fly)
       (update-fly scene dt)
       (update-orbit scene dt)))
@@ -519,13 +639,16 @@ Alt, les flèches déplacent la pièce."
                              (doc-active-part (scene-document scene)))
             (draw-voxel-model shader (scene-renderer scene) (scene-pose scene)))
         (draw-outline scene shader)
-        (draw-symmetry scene shader)
-        (draw-selection scene shader)
+        (unless (doc-animating-p (scene-document scene))
+          (draw-symmetry scene shader)
+          (draw-selection scene shader))
         (draw-gizmo scene shader)
         (draw-cursor scene shader)))
     (end-3d)
     (blit-render-target target 0 0 *window-width* *window-height*)
     (draw-hud scene)
+    (when (doc-animating-p (scene-document scene))
+      (draw-timeline scene))
     (draw-parts-panel scene)
     (draw-panel scene)))
 
@@ -533,10 +656,62 @@ Alt, les flèches déplacent la pièce."
   (let ((size (text-size 20))
         (fly (eq (view-mode (scene-view scene)) :fly)))
     (draw-text (if fly "Vol libre" "Orbite") (+ *parts-panel-width* 12) 10 (text-size 24) :white)
-    (draw-text (if fly
-                   "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite"
-                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Espace/Maj+Espace : monter/descendre   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   Ctrl+Z/S/N/E")
+    (when (doc-animating-p (scene-document scene))
+      (draw-text "Animation" (+ *parts-panel-width* 12) (+ 14 (text-size 24)) (text-size 24) :yellow))
+    (draw-text (cond (fly
+                   "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite")
+                     ((doc-animating-p (scene-document scene))
+                      "Clic : piece / timeline   Fleches : tourner (Maj : 5)   Alt+fleches : deplacer   K : cle   Maj+K : retirer   , . : image (Maj : cle)   Entree : lecture   T : repos   Ctrl+Z/S/E")
+                     (t
+                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Espace/Maj+Espace : monter/descendre   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   T : animer   Ctrl+Z/S/N/E"))
                (+ *parts-panel-width* 12) (- *window-height* size 10) size :lightgray)))
+
+(defun draw-timeline (scene)
+  "La timeline du clip actif, en bas de la vue : une graduation par image (une
+plus haute par seconde), les clés de toutes les pièces (grises) et de la
+pièce active (jaunes), la tête de lecture. Au-dessus : le clip, l'image et la
+durée. Sans allocation."
+  (let* ((doc (scene-document scene))
+         (clip (doc-clip doc))
+         (buffers (scene-buffers scene)))
+    (multiple-value-bind (x y width height size) (timeline-layout)
+      (if (null clip)
+          (draw-text "Pas de clip : Nouveau (panneau de gauche), ou K pour poser une clé."
+                     x (+ y (floor (- height size) 2)) size :lightgray)
+          (let* ((frames (clip-frames clip))
+                 (step (/ (float width 1f0) frames))
+                 (active-name (voxel-part-name (doc-part doc)))
+                 (ty (- y size 6)))
+            (draw-rectangle x y width height '(30 32 38))
+            ;; Graduations : chaque image si elles sont assez espacées.
+            (loop for f from 0 to frames
+                  for fx = (+ x (round (* f step)))
+                  for second = (zerop (mod f *animation-fps*))
+                  when (or second (>= step 4f0))
+                    do (draw-rectangle fx (if second y (+ y (floor height 2)))
+                                       1 (if second height (- height (floor height 2)))
+                                       (if second '(110 114 126) '(62 66 76))))
+            ;; Les clés.
+            (loop for track across (voxel-clip-tracks clip)
+                  for active = (string= (voxel-track-part track) active-name)
+                  do (loop for key across (voxel-track-keys track)
+                           for kx = (+ x (round (* (time-frame (voxel-key-time key)) step)))
+                           do (if active
+                                  (draw-rectangle (- kx 5) (+ y (floor height 2) -5) 11 11 '(250 210 70))
+                                  (draw-rectangle (- kx 2) (+ y height -8) 5 5 '(150 154 166)))))
+            ;; La tête de lecture.
+            (draw-rectangle (+ x (round (* (/ (doc-time doc) (voxel-clip-duration clip)) width)) -1)
+                            (- y 4) 3 (+ height 8) '(235 90 80))
+            ;; Le clip, l'image courante / la durée, la lecture.
+            (let ((tx (+ x (draw-label (voxel-clip-name clip) x ty size :white))))
+              (incf tx (draw-label "   image " tx ty size :lightgray))
+              (incf tx (draw-number (doc-frame doc) (buffer-a buffers) tx ty size :white))
+              (incf tx (draw-label " / " tx ty size :lightgray))
+              (incf tx (draw-number frames (buffer-b buffers) tx ty size :white))
+              (incf tx (draw-label (if (voxel-clip-loop-p clip) "   boucle" "") tx ty size :lightgray))
+              (when (doc-playing-p doc)
+                (incf tx (draw-label "   lecture " tx ty size :yellow))
+                (draw-label (svref *speed-labels* (doc-speed doc)) tx ty size :yellow))))))))
 
 (defmethod scene-exit ((scene editor-scene))
   (unload-meshes scene)
@@ -562,6 +737,10 @@ Alt, les flèches déplacent la pièce."
                        "voxel" (list (pick-x pick) (pick-y pick) (pick-z pick))
                        "normal" (list (pick-nx pick) (pick-ny pick) (pick-nz pick)))
                    nil)
+        "animating" (json-value (doc-animating-p doc))
+        "clip" (let ((clip (doc-clip doc))) (if clip (voxel-clip-name clip) nil))
+        "frame" (doc-frame doc)
+        "playing" (json-value (doc-playing-p doc))
         "undo" (length (history-undo (doc-history doc)))
         "redo" (length (history-redo (doc-history doc)))
         "mode" (string-downcase (view-mode view))

@@ -14,13 +14,14 @@
 
 (defparameter *new-part-size* '(16 16 16) "Taille d'une nouvelle pièce.")
 
-(defmacro with-structure-edit ((doc label) &body body)
-  "BODY change l'arbre des pièces (ajout, retrait, parent, pivot, taille…)
-dans une entrée d'historique LABEL : l'arbre est photographié avant et après.
-La sélection est oubliée (elle appartient à une pièce). Renvoie la valeur de BODY."
+(defmacro with-structure-edit ((doc label &key (deselect t)) &body body)
+  "BODY change l'arbre des pièces (ajout, retrait, parent, pivot, taille…) ou
+les clips dans une entrée d'historique LABEL : l'arbre et les clips sont
+photographiés avant et après. La sélection est oubliée (elle appartient à une
+pièce), sauf si DESELECT est NIL. Renvoie la valeur de BODY."
   (let ((d (gensym "DOC")) (before (gensym "BEFORE")))
     `(let ((,d ,doc))
-       (doc-deselect ,d)
+       (if ,deselect (doc-deselect ,d) (doc-commit-floating ,d))
        (begin-edit ,d ,label)
        (let ((,before (structure-snapshot (doc-model ,d))))
          (unwind-protect (progn ,@body)
@@ -28,7 +29,8 @@ La sélection est oubliée (elle appartient à une pièce). Renvoie la valeur de
              (unless (structure-equal-p ,before after)
                (setf (edit-structure (doc-edit ,d)) (cons ,before after))))
            (end-edit ,d)
-           (doc-fix-active-part ,d))))))
+           (doc-fix-active-part ,d)
+           (doc-fix-active-clip ,d))))))
 
 (defun part-index (doc designator)
   "Index de la pièce DESIGNATOR (index ou nom ; NIL : la pièce active)."
@@ -108,7 +110,8 @@ Renvoie le nombre de pièces supprimées."
       (error "Un modèle garde au moins une pièce."))
     (with-structure-edit (doc (format nil "Supprimer ~a" (voxel-part-name (voxel-model-part model index))))
       (let ((alist (parent-alist model)))
-        (rebuild-parts model (remove-if (lambda (p) (member p doomed)) (mapcar #'car alist)) alist)))
+        (rebuild-parts model (remove-if (lambda (p) (member p doomed)) (mapcar #'car alist)) alist))
+      (remove-tracks model (mapcar #'voxel-part-name doomed)))
     (setf (doc-active-part doc) (max 0 (min (1- index) (1- (voxel-model-part-count model)))))
     (length doomed)))
 
@@ -119,6 +122,7 @@ Renvoie le nombre de pièces supprimées."
       (when (and other (not (eq other (voxel-model-part model index))))
         (error "Une autre pièce s'appelle déjà ~s." name)))
     (with-structure-edit (doc (format nil "Renommer en ~a" name))
+      (rename-tracks model (voxel-part-name (voxel-model-part model index)) name)
       (setf (voxel-part-name (voxel-model-part model index)) name))))
 
 (defun rest-pose (model)
@@ -182,7 +186,9 @@ garde sa place dans le monde. Refuse un cycle. Renvoie le nouvel index."
 reste en place."
   (let ((part (voxel-model-part (doc-model doc) index)))
     (with-structure-edit (doc (format nil "Pivot de ~a" (voxel-part-name part)))
-      (shift-offset-for-pivot part (float x 1f0) (float y 1f0) (float z 1f0)))))
+      (let ((ox (voxel-part-pivot-x part)) (oy (voxel-part-pivot-y part)) (oz (voxel-part-pivot-z part)))
+        (shift-offset-for-pivot part (float x 1f0) (float y 1f0) (float z 1f0))
+        (shift-keys-for-pivot (doc-model doc) part ox oy oz)))))
 
 (defun doc-set-part-rotation (doc index qx qy qz qw)
   "Rotation de repos de la pièce INDEX autour de son pivot (quaternion, normalisé)."

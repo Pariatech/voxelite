@@ -79,8 +79,37 @@
         "selection" (selection-info doc)
         "clipboard" (and *clipboard* (list (floating-width *clipboard*) (floating-height *clipboard*)
                                            (floating-depth *clipboard*)))
+        "clips" (loop for clip across (voxel-model-clips model)
+                      collect (ht "name" (voxel-clip-name clip)
+                                  "frames" (clip-frames clip)
+                                  "loop" (json-value (voxel-clip-loop-p clip))
+                                  "parts" (map 'list #'voxel-track-part (voxel-clip-tracks clip))))
+        "animation" (animation-info doc)
         "undo" (length (history-undo (doc-history doc)))
         "redo" (length (history-redo (doc-history doc))))))
+
+(defun animation-info (doc)
+  (let ((clip (doc-clip doc)))
+    (ht "clip" (if clip (voxel-clip-name clip) nil)
+        "frame" (doc-frame doc)
+        "fps" *animation-fps*
+        "animating" (json-value (doc-animating-p doc))
+        "playing" (json-value (doc-playing-p doc)))))
+
+(defun clip-info (clip)
+  (ht "name" (voxel-clip-name clip)
+      "frames" (clip-frames clip)
+      "fps" *animation-fps*
+      "loop" (json-value (voxel-clip-loop-p clip))
+      "tracks" (map 'list (lambda (track)
+                            (ht "part" (voxel-track-part track)
+                                "keys" (map 'list (lambda (key)
+                                                    (ht "frame" (time-frame (voxel-key-time key))
+                                                        "offset" (list (voxel-key-x key) (voxel-key-y key)
+                                                                       (voxel-key-z key))
+                                                        "rotation" (coerce (voxel-key-rotation key) 'list)))
+                                            (voxel-track-keys track))))
+                    (voxel-clip-tracks clip))))
 
 (define-mcp-tool "voxel_info" ()
     "Le modèle ouvert en JSON : fichier, modifié ?, outil, couleur active, pièces
@@ -437,3 +466,77 @@ propriété). Renvoie la pièce en JSON (voir voxel_info)."
   (unless (and (listp value) (= 3 (length value)))
     (error "Ancrage ~s : attendu trois valeurs." value))
   value)
+
+(defun parse-rotation (rotation)
+  "[x, y, z] en degrés (X, puis Y, puis Z) ou [x, y, z, w] → liste quaternion."
+  (unless (and (listp rotation) (member (length rotation) '(3 4)) (every #'realp rotation))
+    (error "Rotation ~s : [x, y, z] en degrés ou [x, y, z, w]." rotation))
+  (if (= 3 (length rotation)) (coerce (apply #'euler-quat rotation) 'list) rotation))
+
+(defun parse-yes-no (value what)
+  (cond ((equal value "yes") t)
+        ((equal value "no") nil)
+        (t (error "~a ~s : yes ou no." what value))))
+
+(define-mcp-tool "voxel_keyframe"
+    ((action "action" "string" "set : poser (ou changer) une image clé ; delete : la retirer ; create_clip, set_clip, delete_clip, activate_clip : les clips ; show : montrer le clip à une image (mode Animer) ; play, stop : lecture dans l'éditeur ; rest : revenir à la pose de repos (édition des voxels) ; get : lire le clip."
+             :required t :enum ("set" "delete" "create_clip" "set_clip" "delete_clip" "activate_clip"
+                                "show" "play" "stop" "rest" "get"))
+     (clip "clip" "string" "Clip visé : nom ou index. Par défaut, le clip actif. create_clip : son nom.")
+     (part "part" "string" "set, delete : pièce (nom ou index). Par défaut, la pièce active.")
+     (frame "frame" "integer" "set, delete, show : image (24 par seconde, 0 au début). Par défaut, l'image courante.")
+     (rotation "rotation" "array" "set : rotation de la pièce autour de son pivot à cette image, dans le repère du parent : [x, y, z] en degrés (X, puis Y, puis Z) ou [x, y, z, w]. Elle remplace la rotation de repos ([0, 0, 0] : non tournée). Par défaut, la valeur actuelle à cette image.")
+     (offset "offset" "array" "set : déplacement [x, y, z] (voxels, repère du parent) ajouté au décalage de repos ; [0, 0, 0] : en place. Par défaut, la valeur actuelle.")
+     (name "name" "string" "set_clip : nouveau nom.")
+     (frames "frames" "integer" "create_clip, set_clip : durée en images (24 par défaut).")
+     (loop-mode "loop" "string" "create_clip, set_clip : yes (boucle, par défaut à la création) ou no."
+                :enum ("yes" "no")))
+    "Animation par images clés. Un clip a une durée (en images, 24 par seconde),
+une boucle, et une piste par pièce animée ; une image clé donne la rotation
+de la pièce autour de son pivot et son déplacement. Entre deux clés :
+interpolation (linéaire, sphérique pour la rotation) ; une pièce sans piste
+reste au repos. set sans clip en crée un. Chaque changement est une entrée
+d'historique. Renvoie le clip en JSON (pistes et clés) et l'état de lecture."
+  (in-editor (scene doc)
+    (when (and (doc-edit doc) (not (doc-floating doc)))
+      (error "Une modification est en cours (trait à la souris)."))
+    (let ((index (and part (part-index doc (part-designator part)))))
+      (flet ((target-frame () (or frame (doc-frame doc)))
+             (designator () (and clip (or (ignore-errors (parse-integer clip)) clip))))
+        (when (and clip (not (string= action "create_clip")))
+          (doc-set-active-clip doc (clip-index doc (designator))))
+        (cond
+          ((string= action "set")
+           (doc-set-key doc (or index (doc-active-part doc)) (target-frame)
+                        :rotation (and rotation (parse-rotation rotation))
+                        :offset (and offset (parse-numbers offset "offset" 3)))
+           (setf (doc-animating-p doc) t)
+           (doc-set-frame doc (target-frame)))
+          ((string= action "delete")
+           (unless (doc-delete-key doc (or index (doc-active-part doc)) (target-frame))
+             (error "Pas de clé à l'image ~d pour ~a." (target-frame)
+                    (voxel-part-name (doc-part doc index)))))
+          ((string= action "create_clip")
+           (doc-add-clip doc :name (or clip "clip") :frames (or frames *animation-fps*)
+                             :loop (if loop-mode (parse-yes-no loop-mode "loop") t)))
+          ((string= action "set_clip")
+           (apply #'doc-set-clip doc nil
+                  (append (and name (list :name name))
+                          (and frames (list :frames frames))
+                          (and loop-mode (list :loop (parse-yes-no loop-mode "loop"))))))
+          ((string= action "delete_clip") (doc-delete-clip doc))
+          ((string= action "activate_clip") (setf (doc-animating-p doc) t))
+          ((string= action "show")
+           (setf (doc-animating-p doc) t)
+           (doc-set-frame doc (target-frame)))
+          ((string= action "play")
+           (setf (doc-animating-p doc) t)
+           (unless (doc-playing-p doc) (doc-toggle-play doc)))
+          ((string= action "stop") (setf (doc-playing-p doc) nil))
+          ((string= action "rest") (setf (doc-animating-p doc) nil (doc-playing-p doc) nil))
+          ((string= action "get"))
+          (t (error "Action inconnue : ~a." action))))
+      (with-output-to-string (s)
+        (yason:encode (ht "clip" (let ((c (doc-clip doc))) (if c (clip-info c) nil))
+                          "state" (animation-info doc))
+                      s)))))

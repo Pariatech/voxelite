@@ -18,12 +18,24 @@
     ((:label "Profondeur") (:size 2 -1) (:size-value 2) (:size 2 1))
     ((:shape :pivot))))
 
+(defparameter *anim-panel-rows*
+  '(((:animate))
+    ((:clip -1) (:clip-name) (:clip 1))
+    ((:new-clip) (:delete-clip))
+    ((:label "Durée") (:duration -1) (:duration-value) (:duration 1))
+    ((:loop) (:play))
+    ((:label "Vitesse") (:speed -1) (:speed-value) (:speed 1))
+    ((:set-key) (:delete-key))
+    ((:label "Tourner") (:key-rotate 0) (:key-rotate 1) (:key-rotate 2)))
+  "Section Animation, sous la pièce active.")
+
 (defun mouse-over-parts-panel-p ()
   (< (mouse-x) *parts-panel-width*))
 
 (defun parts-panel-layout (model)
   "Positions du panneau des pièces : valeurs multiples x y-titre y-arbre
-hauteur-ligne lignes-affichées y-boutons y-infos largeur taille-texte."
+hauteur-ligne lignes-affichées y-boutons y-infos largeur taille-texte
+y-animation (titre de la section, ses boutons dessous)."
   (let* ((x *panel-padding*)
          (size (max 12 (text-size 30)))
          (button (+ size 12))
@@ -31,9 +43,10 @@ hauteur-ligne lignes-affichées y-boutons y-infos largeur taille-texte."
          (y-tree (+ y-title size 14))
          (rows (min *parts-tree-rows* (voxel-model-part-count model)))
          (y-buttons (+ y-tree (* (1+ rows) (+ button 2)) 10))
-         (y-info (+ y-buttons (* (length *parts-panel-rows*) (+ button 4)) 10)))
+         (y-info (+ y-buttons (* (length *parts-panel-rows*) (+ button 4)) 10))
+         (y-anim (+ y-info (* 5 (+ size 8)) 10)))
     (values x y-title y-tree button rows y-buttons y-info
-            (- *parts-panel-width* (* 2 *panel-padding*)) size)))
+            (- *parts-panel-width* (* 2 *panel-padding*)) size y-anim)))
 
 (defun tree-first-row (doc rows)
   "Première pièce affichée : l'arbre défile pour garder la pièce active visible."
@@ -43,7 +56,8 @@ hauteur-ligne lignes-affichées y-boutons y-infos largeur taille-texte."
 (defun parts-panel-click (doc mx my)
   "Clic gauche sur le panneau des pièces. Renvoie vrai si le clic a servi."
   (let ((model (doc-model doc)))
-    (multiple-value-bind (x y-title y-tree button rows y-buttons y-info width) (parts-panel-layout model)
+    (multiple-value-bind (x y-title y-tree button rows y-buttons y-info width size y-anim)
+        (parts-panel-layout model)
       (declare (ignore y-title y-info))
       (let ((first (tree-first-row doc rows)))
         (loop for i from first below (+ first rows)
@@ -55,6 +69,10 @@ hauteur-ligne lignes-affichées y-boutons y-infos largeur taille-texte."
                        (doc-set-active-part doc i))
                    (return-from parts-panel-click t)))
       (do-button-rows (item bx by bw bh) (*parts-panel-rows* x y-buttons width button)
+        (when (and (point-in-rect-p mx my bx by bw bh) (not (text-item-p item)))
+          (panel-item-click doc item)
+          (return-from parts-panel-click t)))
+      (do-button-rows (item bx by bw bh) (*anim-panel-rows* x (+ y-anim size 8) width button)
         (when (and (point-in-rect-p mx my bx by bw bh) (not (text-item-p item)))
           (panel-item-click doc item)
           (return-from parts-panel-click t))))))
@@ -86,7 +104,7 @@ hauteur-ligne lignes-affichées y-boutons y-infos largeur taille-texte."
          (model (doc-model doc))
          (buffers (scene-buffers scene))
          (mx (mouse-x)) (my (mouse-y)))
-    (multiple-value-bind (x y-title y-tree button rows y-buttons y-info width size)
+    (multiple-value-bind (x y-title y-tree button rows y-buttons y-info width size y-anim)
         (parts-panel-layout model)
       (draw-rectangle 0 0 *parts-panel-width* *window-height* '(30 32 38))
       (draw-text "Pièces" x y-title size :white)
@@ -114,6 +132,14 @@ hauteur-ligne lignes-affichées y-boutons y-infos largeur taille-texte."
               (draw-text " pièces" tx y size :gray)))))
       ;; Boutons.
       (do-button-rows (item bx by bw bh) (*parts-panel-rows* x y-buttons width button)
+        (if (text-item-p item)
+            (draw-text (panel-item-label doc item) bx (+ by (floor (- bh size) 2)) size
+                       (if (eq (first item) :label) :lightgray :white))
+            (draw-button (panel-item-label doc item) bx by bw bh (panel-item-active-p doc item)
+                         (point-in-rect-p mx my bx by bw bh) size)))
+      ;; Animation.
+      (draw-text "Animation" x y-anim size :white)
+      (do-button-rows (item bx by bw bh) (*anim-panel-rows* x (+ y-anim size 8) width button)
         (if (text-item-p item)
             (draw-text (panel-item-label doc item) bx (+ by (floor (- bh size) 2)) size
                        (if (eq (first item) :label) :lightgray :white))

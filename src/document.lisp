@@ -35,6 +35,14 @@ bornes comprises, x0 <= x1…, ou NIL.")
              :documentation "Sélection flottante (FLOATING) en cours de déplacement, ou NIL.")
    (isolated :initform nil :accessor doc-isolated-p
              :documentation "Ne montrer que la pièce active (vue seulement, pas enregistré).")
+   (clip :initform nil :accessor doc-clip-index
+         :documentation "Index du clip actif, ou NIL (pas de clip).")
+   (time :initform 0f0 :accessor doc-time :type single-float
+         :documentation "Temps courant dans le clip actif, en secondes.")
+   (playing :initform nil :accessor doc-playing-p)
+   (animating :initform nil :accessor doc-animating-p
+              :documentation "Mode Animer : la vue montre la pose du clip, la souris pose des clés.")
+   (speed :initform 2 :accessor doc-speed :type fixnum :documentation "Index dans *SPEEDS*.")
    (history :initform (make-history) :reader doc-history)
    (edit :initform nil :accessor doc-edit
          :documentation "Entrée en cours (WITH-EDIT ou un glisser), ou NIL."))
@@ -49,7 +57,10 @@ bornes comprises, x0 <= x1…, ou NIL.")
       model)))
 
 (defun make-document (&key (model (make-new-model)) path)
-  (make-instance 'document :model model :path path))
+  (let ((doc (make-instance 'document :model model :path path)))
+    (when (plusp (length (voxel-model-clips model)))
+      (setf (doc-clip-index doc) 0))
+    doc))
 
 (defun doc-part (doc &optional designator)
   "La pièce DESIGNATOR (index ou nom) du modèle, la pièce active par défaut.
@@ -155,6 +166,7 @@ cours. Hors de la pièce : rien. Renvoie vrai si le voxel a changé."
     (when label
       (setf (doc-modified-p doc) t)
       (doc-fix-active-part doc active)
+      (doc-fix-active-clip doc)
       ;; La sélection visait peut-être une pièce changée : oubliée si elle
       ;; n'y tient plus.
       (let ((box (doc-selection doc))
