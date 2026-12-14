@@ -82,3 +82,19 @@
       (voxelite::doc-rename doc "brouillon")
       (is (equal "brouillon.vxl" (voxelite::doc-title doc))))
     (dolist (f (list new other)) (when (probe-file f) (delete-file f)))))
+
+(test models-are-listed-and-filtered
+  (let ((dir (uiop:ensure-directory-pathname
+              (uiop:merge-pathnames* "voxelite-list/" (uiop:temporary-directory)))))
+    (ensure-directories-exist dir)
+    (dolist (f (directory (merge-pathnames "*.*" dir))) (delete-file f))
+    (dolist (name '("Gobelin" "chevalier" "coffre"))
+      (voxelite::doc-save (named-doc (namestring (merge-pathnames (format nil "~a.vxl" name) dir)))))
+    (with-open-file (out (merge-pathnames "notes.txt" dir) :direction :output :if-exists :supersede)
+      (write-line "pas un modèle" out))
+    (let ((names (voxelite::list-models dir)))
+      (is (equal '("chevalier" "coffre" "Gobelin") names) "Les .vxl seulement, sans casse.")
+      (is (equalp #("chevalier" "coffre") (voxelite::filter-models names "C")))
+      (is (equalp #("Gobelin") (voxelite::filter-models names "obe")))
+      (is (= 3 (length (voxelite::filter-models names "")))))
+    (dolist (f (directory (merge-pathnames "*.*" dir))) (delete-file f))))

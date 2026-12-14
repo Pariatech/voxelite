@@ -234,6 +234,22 @@ models/sans-titre.vxl). Renvoie le chemin."
           (doc-modified-p doc) nil)
     (doc-path doc)))
 
+(defun list-models (&optional (directory *models-directory*))
+  "Noms (sans .vxl) des modèles de DIRECTORY (relatif au dossier courant, ou
+absolu), dans l'ordre alphabétique."
+  (let ((dir (uiop:ensure-directory-pathname
+              (if (uiop:absolute-pathname-p directory)
+                  directory
+                  (merge-pathnames directory (uiop:getcwd))))))
+    (sort (mapcar #'pathname-name (directory (make-pathname :name :wild :type "vxl" :defaults dir)))
+          #'string-lessp)))
+
+(defun filter-models (names filter)
+  "Les noms de NAMES qui contiennent FILTER, sans tenir compte de la casse, dans
+un vecteur simple."
+  (coerce (remove-if-not (lambda (name) (search filter name :test #'char-equal)) names)
+          'simple-vector))
+
 (defun model-name-char-p (char)
   "Caractère permis dans le nom d'un modèle : lettres, chiffres, - _ et espace."
   (or (alphanumericp char) (find char "-_ ")))

@@ -50,6 +50,8 @@
    (grid-mesh :initform nil :accessor scene-grid-mesh)
    (document :initform (make-document :model (make-demo-model)) :accessor scene-document
              :documentation "Le document de l'onglet actif.")
+   (open-dialog :initform nil :accessor scene-open-dialog
+                :documentation "La fenêtre Ouvrir (OPEN-DIALOG), ou NIL.")
    (title-edit :initform nil :accessor scene-title-edit
                :documentation "Le nom en cours de saisie (chaîne à pointeur de remplissage), ou NIL.")
    (tabs :initform nil :accessor %scene-tabs
@@ -436,6 +438,7 @@ note la poignée sous la souris. Sans allocation."
                  (error (e) (say scene "Échec de l'enregistrement : ~a" e))))
               ((scene-stroke scene))
               ((key-pressed-p :key-n) (new-model scene))
+              ((key-pressed-p :key-o) (begin-open-dialog scene))
               ((or (key-pressed-p :key-tab) (key-pressed-p :key-page-down) (key-pressed-p :key-page-up))
                (switch-tab scene (tab-step (scene-tabs scene)
                                            (if (or (key-pressed-p :key-page-up)
@@ -688,7 +691,9 @@ sinon le repos. Sans allocation."
       (setf (scene-message scene) nil)))
   (doc-advance (scene-document scene) dt)
   (update-pose scene)
-  (cond ((scene-title-edit scene)
+  (cond ((scene-open-dialog scene)
+         (update-open-dialog scene))
+        ((scene-title-edit scene)
          (update-title-edit scene))
         ((eq (view-mode (scene-view scene)) :fly)
          (update-fly scene dt))
@@ -753,6 +758,171 @@ ailleurs : renommer ; Échap : annuler."
           ((or (key-pressed-p :key-enter) (key-pressed-p :key-kp-enter)
                (and (mouse-button-pressed-p :mouse-button-left) (not (mouse-over-title-p))))
            (commit-title-edit scene)))))
+
+;;; Fenêtre Ouvrir (Ctrl + O) : les modèles de models/, filtrés par la saisie
+
+(defstruct (open-dialog (:constructor %make-open-dialog))
+  (names nil :type list)                  ; tous les modèles du dossier
+  (filter (make-array 32 :element-type 'character :fill-pointer 0 :adjustable t))
+  (matches #() :type simple-vector)       ; noms qui contiennent le filtre
+  (opened #() :type simple-vector)        ; vrai si déjà ouvert dans un onglet
+  (selected 0 :type fixnum)
+  (scroll 0 :type fixnum))
+
+(defparameter *open-dialog-rows* 12 "Lignes visibles de la fenêtre Ouvrir.")
+
+(defun open-dialog-refilter (scene dialog)
+  "Recalcule la liste depuis le filtre (pas à chaque image : à chaque saisie)."
+  (let* ((matches (filter-models (open-dialog-names dialog) (open-dialog-filter dialog)))
+         (tabs (scene-tabs scene)))
+    (setf (open-dialog-matches dialog) matches
+          (open-dialog-opened dialog)
+          (map 'simple-vector
+               (lambda (name) (and (tab-find tabs (namestring (resolve-model-path name))) t))
+               matches)
+          (open-dialog-selected dialog) 0
+          (open-dialog-scroll dialog) 0)))
+
+(defun begin-open-dialog (scene)
+  (when (scene-title-edit scene) (commit-title-edit scene))
+  (loop while (next-char))                ; le o de Ctrl + O ne filtre pas
+  (let ((dialog (%make-open-dialog :names (list-models))))
+    (open-dialog-refilter scene dialog)
+    (setf *game-text-input* t
+          (scene-open-dialog scene) dialog)))
+
+(defun end-open-dialog (scene)
+  (setf *game-text-input* nil
+        (scene-open-dialog scene) nil))
+
+(defun open-model (scene name)
+  "Ouvre le modèle NAME de models/ dans un nouvel onglet, ou active son onglet."
+  (handler-case
+      (let* ((path (namestring (resolve-model-path name)))
+             (index (tab-find (scene-tabs scene) path)))
+        (if index
+            (switch-tab scene index)
+            (open-tab scene (open-document path)))
+        (say scene "Ouvert : ~a" (doc-title (scene-document scene))))
+    (error (e) (say scene "Échec de l'ouverture : ~a" e))))
+
+(defun open-dialog-layout ()
+  "Valeurs : x, y, largeur, hauteur de la fenêtre, hauteur d'une ligne, taille
+du texte, ordonnée de la première ligne de la liste."
+  (let* ((size (max 12 (text-size 30)))
+         (row (+ size 10))
+         (width (min (- *window-width* 40) (* 28 size)))
+         (height (+ (* row (+ *open-dialog-rows* 3)) 24))
+         (x (floor (- *window-width* width) 2))
+         (y (max 10 (floor (- *window-height* height) 2))))
+    (values x y width height row size (+ y (* 2 row) 16))))
+
+(defun open-dialog-row-at (mx my)
+  "Ligne visible sous (MX, MY), ou NIL."
+  (multiple-value-bind (x y width height row size list-y) (open-dialog-layout)
+    (declare (ignore y height size))
+    (when (and (<= x mx (+ x width)) (<= list-y my))
+      (let ((index (floor (- my list-y) row)))
+        (when (< index *open-dialog-rows*) index)))))
+
+(defun open-dialog-keep-visible (dialog)
+  (let ((selected (open-dialog-selected dialog)))
+    (setf (open-dialog-scroll dialog)
+          (max (- selected (1- *open-dialog-rows*))
+               (min selected (open-dialog-scroll dialog))))))
+
+(defun update-open-dialog (scene)
+  "Saisie : filtre ; flèches, Page haut/bas : choisir ; Entrée ou clic : ouvrir ;
+molette : défiler ; Échap ou clic dehors : fermer."
+  (let* ((dialog (scene-open-dialog scene))
+         (filter (open-dialog-filter dialog))
+         (count (length (open-dialog-matches dialog)))
+         (changed nil))
+    (loop for char = (next-char)
+          while char
+          when (and (model-name-char-p char) (< (length filter) 30))
+            do (vector-push-extend char filter) (setf changed t))
+    (when (and (key-pressed-p :key-backspace :repeat t) (plusp (fill-pointer filter)))
+      (decf (fill-pointer filter))
+      (setf changed t))
+    (when changed
+      (open-dialog-refilter scene dialog)
+      (setf count (length (open-dialog-matches dialog))))
+    (flet ((move (delta)
+             (when (plusp count)
+               (setf (open-dialog-selected dialog)
+                     (max 0 (min (1- count) (+ (open-dialog-selected dialog) delta))))
+               (open-dialog-keep-visible dialog))))
+      (when (key-pressed-p :key-down :repeat t) (move 1))
+      (when (key-pressed-p :key-up :repeat t) (move -1))
+      (when (key-pressed-p :key-page-down :repeat t) (move *open-dialog-rows*))
+      (when (key-pressed-p :key-page-up :repeat t) (move (- *open-dialog-rows*)))
+      (let ((wheel (mouse-wheel-move)))
+        (unless (zerop wheel)
+          (setf (open-dialog-scroll dialog)
+                (max 0 (min (max 0 (- count *open-dialog-rows*))
+                            (- (open-dialog-scroll dialog) (round (* 3 wheel)))))))))
+    (let ((row (open-dialog-row-at (mouse-x) (mouse-y))))
+      (multiple-value-bind (x y width height) (open-dialog-layout)
+        (cond ((key-pressed-p :key-escape) (end-open-dialog scene))
+              ((or (key-pressed-p :key-enter) (key-pressed-p :key-kp-enter))
+               (when (plusp count)
+                 (let ((name (svref (open-dialog-matches dialog) (open-dialog-selected dialog))))
+                   (end-open-dialog scene)
+                   (open-model scene name))))
+              ((mouse-button-pressed-p :mouse-button-left)
+               (cond ((not (and (<= x (mouse-x) (+ x width)) (<= y (mouse-y) (+ y height))))
+                      (end-open-dialog scene))
+                     ((and row (< (+ row (open-dialog-scroll dialog)) count))
+                      (let ((name (svref (open-dialog-matches dialog)
+                                         (+ row (open-dialog-scroll dialog)))))
+                        (end-open-dialog scene)
+                        (open-model scene name))))))))))
+
+(defun draw-open-dialog (scene)
+  "La fenêtre Ouvrir, par-dessus tout. Sans allocation."
+  (let ((dialog (scene-open-dialog scene)))
+    (multiple-value-bind (x y width height row size list-y) (open-dialog-layout)
+      (let* ((pad 12)
+             (matches (open-dialog-matches dialog))
+             (count (length matches))
+             (scroll (open-dialog-scroll dialog))
+             (hover (open-dialog-row-at (mouse-x) (mouse-y))))
+        (draw-rectangle 0 0 *window-width* *window-height* '(0 0 0 120))
+        (draw-rectangle x y width height '(36 39 47))
+        (draw-text "Ouvrir un modèle" (+ x pad) (+ y pad) size :white)
+        ;; Filtre.
+        (let ((fy (+ y row 8))
+              (filter (open-dialog-filter dialog)))
+          (draw-rectangle (+ x pad -4) (- fy 3) (- width (* 2 pad) -8) (+ size 6) '(55 60 72))
+          (if (zerop (length filter))
+              (draw-text "Filtrer : taper une partie du nom" (+ x pad) fy size '(140 145 160))
+              (draw-text filter (+ x pad) fy size :white))
+          (when (< (mod *frame* 60) 36)
+            (draw-rectangle (+ x pad (measure-text filter size) 2) fy 2 size '(230 230 230))))
+        ;; Liste.
+        (if (zerop count)
+            (draw-text "Aucun modèle." (+ x pad) list-y size '(160 160 170))
+            (loop for i from 0 below *open-dialog-rows*
+                  for index = (+ i scroll)
+                  while (< index count)
+                  do (let ((ry (+ list-y (* i row))))
+                       (cond ((= index (open-dialog-selected dialog))
+                              (draw-rectangle (+ x 4) ry (- width 8) row '(68 110 180)))
+                             ((eql hover i)
+                              (draw-rectangle (+ x 4) ry (- width 8) row '(52 56 68))))
+                       (draw-text (svref matches index) (+ x pad) (+ ry 5) size :white)
+                       (when (svref (open-dialog-opened dialog) index)
+                         (draw-text "ouvert" (- (+ x width) pad (measure-text "ouvert" size))
+                                    (+ ry 5) size '(150 200 150))))))
+        ;; Barre de défilement.
+        (when (> count *open-dialog-rows*)
+          (let* ((track (* row *open-dialog-rows*))
+                 (thumb (max 12 (floor (* track *open-dialog-rows*) count)))
+                 (ty (+ list-y (floor (* (- track thumb) scroll) (- count *open-dialog-rows*)))))
+            (draw-rectangle (- (+ x width) 6) ty 3 thumb '(120 125 140))))
+        (draw-text "Entrée : ouvrir   Échap : fermer" (+ x pad) (- (+ y height) size pad)
+                   (max 10 (floor (* size 3) 4)) '(150 150 160))))))
 
 ;;; Barre d'onglets, en haut de la vue, entre les panneaux
 
@@ -951,7 +1121,9 @@ un nouveau modèle. Sans allocation."
     (when (doc-animating-p (scene-document scene))
       (draw-timeline scene))
     (draw-parts-panel scene)
-    (draw-panel scene)))
+    (draw-panel scene)
+    (when (scene-open-dialog scene)
+      (draw-open-dialog scene))))
 
 (defun draw-hud (scene)
   (let ((size (text-size 20))
