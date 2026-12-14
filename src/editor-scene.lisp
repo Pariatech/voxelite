@@ -470,6 +470,7 @@ note la poignée sous la souris. Sans allocation."
             (when (key-pressed-p :key-three) (setf (doc-shape doc) :box))
             (when (key-pressed-p :key-four) (setf (doc-shape doc) :sphere))
             (when (key-pressed-p :key-five) (setf (doc-shape doc) :fill))
+            (when (key-pressed-p :key-seven) (setf (doc-shape doc) :round))
             (when (key-pressed-p :key-h) (setf (doc-hollow-p doc) (not (doc-hollow-p doc))))
             (when (key-pressed-p :key-x) (doc-toggle-symmetry doc 0))
             (when (key-pressed-p :key-y) (doc-toggle-symmetry doc 1))
@@ -581,7 +582,7 @@ Alt, les flèches déplacent la pièce."
     (let ((wheel (mouse-wheel-move)))
       (cond ((zerop wheel))
             ;; Pendant une forme, la molette donne l'épaisseur.
-            ((and (scene-stroke scene) (not (eq (stroke-shape (scene-stroke scene)) :voxel)))
+            ((and (scene-stroke scene) (not (member (stroke-shape (scene-stroke scene)) '(:voxel :round))))
              (stroke-thicken (scene-document scene) (scene-stroke scene) (if (plusp wheel) 1 -1)))
             ((not (mouse-over-panel-p)) (view-zoom view wheel))))
     (update-gizmo scene)
@@ -637,7 +638,9 @@ sinon le repos. Sans allocation."
   (ecase (doc-tool doc)
     (:place (values 1f0 1f0 1f0))
     (:erase (values 1f0 0.3f0 0.25f0))
-    (:paint (palette-rgb (aref (voxel-model-palette (doc-model doc)) (doc-color doc))))))
+    (:paint (palette-rgb (aref (voxel-model-palette (doc-model doc)) (doc-color doc))))
+    (:smooth (values 0.45f0 0.85f0 1f0))
+    (:chamfer (values 1f0 0.6f0 0.2f0))))
 
 (defun draw-cursor (scene shader)
   (let ((pick (scene-pick scene))
@@ -647,14 +650,20 @@ sinon le repos. Sans allocation."
       (multiple-value-bind (x y z) (start-cell (doc-tool doc) (doc-shape doc) pick)
        (when (voxel-part-in-bounds-p (doc-part doc) x y z)
         (multiple-value-bind (r g b) (cursor-color doc)
-          (if (and (eq (doc-shape doc) :voxel) (> (doc-brush doc) 1))
+          (cond
+            ((eq (brush-shape (doc-tool doc) (doc-shape doc)) :round)
+             ;; La boîte de la boule du pinceau.
+             (let ((k (1- (if (sculpt-tool-p (doc-tool doc)) (sculpt-radius doc) (doc-brush doc)))))
+               (build-cursor-box (scene-cursor-builder scene) (- x k) (- y k) (- z k) (+ x k) (+ y k) (+ z k)
+                                 r g b)))
+            ((and (eq (doc-shape doc) :voxel) (> (doc-brush doc) 1))
               ;; Le cube du pinceau, comme APPLY-TOOL le posera.
               (let* ((axis (normal-axis (pick-nx pick) (pick-ny pick) (pick-nz pick)))
                      (normal (case axis (0 (pick-nx pick)) (1 (pick-ny pick)) (t (pick-nz pick)))))
                 (multiple-value-call #'build-cursor-box (scene-cursor-builder scene)
                   (brush-box (doc-brush doc) axis (if (eq (doc-tool doc) :place) normal (- normal)) x y z)
-                  r g b))
-              (build-cursor (scene-cursor-builder scene) x y z r g b)))
+                  r g b)))
+            (t (build-cursor (scene-cursor-builder scene) x y z r g b))))
         (update-mesh (scene-cursor-mesh scene) (scene-cursor-builder scene))
         (draw-mesh shader (scene-cursor-mesh scene) (white-texture) (active-part-matrix scene)))))))
 

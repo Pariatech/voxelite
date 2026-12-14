@@ -144,9 +144,9 @@ Chaque outil passe par `call-in-main-thread` et par les commandes du §2.4 : une
 5. ✅ **Export OBJ puis glTF** (pose de repos). Couleurs par une texture palette 256 × 1 (aussi pour glTF, plutôt que des couleurs par sommet : lue partout). Nœuds glTF à l'origine du pivot : translation = décalage + pivot − pivot du parent, sommets − pivot.
 6. ✅ **Animation** : clips, timeline, images clés, lecture ; export glTF des animations ; `voxel_keyframe`. Une clé donne la rotation de la pièce autour de son pivot (elle remplace celle de repos) et un déplacement ajouté au décalage ; l'éditeur compte en images (24 par seconde). Mode Animer (T) : la vue montre la pose, clic sur une pièce pour l'activer, flèches pour la tourner (une clé posée à l'image courante). glTF : deux canaux par pièce animée, clés complétées en 0 et à la fin, boucle dans `extras` ; vérifié dans Blender. Ensuite : gizmo à poignées (anneaux pour tourner, flèches pour déplacer, autour du pivot, aux axes du parent ; crans de 15° et d'un voxel, Maj : libre ; Échap annule ; en mode Animer il pose une clé, au repos avec l'outil Pivot il règle rotation et décalage de repos) et interpolation par clé (droite, douce, palier ; glTF : clés gardées en LINEAR ou STEP, sinon échantillonnées à chaque image).
 7. ✅ **Planches de sprites** et chargement d'un modèle dans rogue-dungeon-crawler (validation du module game-kit en conditions réelles). Planches : `export/sprites.lisp`, rendu hors écran par le shader propre (fond transparent, `read-render-target-rgba` de game-kit), vue orthographique de face (ou `pitch`), lumière fixe par rapport à la caméra, cadrage commun à toutes les cases ; description `.lisp` lue par `read-sprite-sheet-description` de rogue-dungeon-crawler. Chargement dans le jeu : **en glTF, pas en `.vxl`** (choix de l'utilisateur : un format standard) ; game-kit a un lecteur glTF général (`gltf.lisp` : `.glb` et `.gltf`, hiérarchie, couleur de base, animations LINEAR / STEP / CUBICSPLINE, pose sans allocation, dessin par le shader PS1 ou propre). La scène d'essai du jeu montre un coffre et un chevalier en glTF et le même chevalier en planche de sprites.
-8. **Sculpture** (idée de l'utilisateur, plan à écrire et à faire relire) : ébaucher en gros blocs, puis subdiviser (×2, ×4, ×8) pour sculpter et ajouter du détail. Piste retenue : une taille de voxel par pièce (« Subdiviser » coupe chaque bloc en 2³, 4³ ou 8³ de même couleur ; un détail fin va dans une pièce enfant plus fine), puis des pinceaux de sculpture (creuser / ajouter au pinceau rond, adoucir, chanfreiner). Écartée pour l'instant : la subdivision bloc par bloc (octree : tout le stockage, le maillage et les outils à refaire, jonctions en T entre tailles).
+8. ✅ **Sculpture** (idée de l'utilisateur ; plan détaillé plus bas, « Jalon 8 ») : ébaucher en gros blocs, puis subdiviser (×2, ×4, ×8) pour sculpter et ajouter du détail. Piste retenue : une taille de voxel par pièce (« Subdiviser » coupe chaque bloc en 2³, 4³ ou 8³ de même couleur ; un détail fin va dans une pièce enfant plus fine), puis des pinceaux de sculpture (creuser / ajouter au pinceau rond, adoucir, chanfreiner). Écartée pour l'instant : la subdivision bloc par bloc (octree : tout le stockage, le maillage et les outils à refaire, jonctions en T entre tailles).
 
-### Jalon 8 : sculpture (plan relu)
+### Jalon 8 : sculpture ✅
 
 **Idée.** On ébauche en gros blocs, puis on affine : une pièce passe à une
 finesse ×2, ×4 ou ×8 (chaque bloc devient 2³, 4³ ou 8³ voxels de sa couleur,
@@ -208,7 +208,8 @@ enfant prend celle de son parent.
    voisins est retiré ; un vide entouré de plus de 17 pleins est rempli (de la
    couleur la plus présente autour). Un passage par trait, sur un instantané
    (pas d'effet de cascade dans le même passage). Les seuils seront réglés à
-   l'essai.
+   l'essai. Fait : seuils 9 et 17 (règle symétrique), boule de rayon 2 au
+   moins à la souris ; boutons « Adoucir sél. » pour la sélection.
 6. **Chanfreiner** (nouvelle action, dans une boule de rayon R ou sur la
    sélection, largeur L voxels) : L passages ; chacun retire les voxels pleins
    qui ont du vide sur deux faces perpendiculaires (une arête vive, ou un

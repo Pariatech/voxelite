@@ -21,6 +21,12 @@
 ;;;   sur les voxels connexes de la même couleur, en 3D.
 ;;; - Sélection : comme une boîte (glisser, molette pour l'épaisseur, vers
 ;;;   l'intérieur), mais sans rien modifier ; un clic dans le vide désélectionne.
+;;; - Rond : la boule du pinceau (rayon = taille du pinceau) sur la case visée,
+;;;   le long du trait, qui suit la surface (comme peindre) : poser ajoute
+;;;   devant la face visée, effacer creuse, peindre colore.
+;;; - Adoucir, Chanfreiner (actions, quelle que soit la forme, sauf Sélection
+;;;   et Pivot) : une passe dans la boule du pinceau (rayon 2 au moins) autour
+;;;   du voxel visé, le long du trait (sculpt.lisp).
 ;;; - Pivot : un clic pose le pivot de la pièce active au centre de la face
 ;;;   visée (une case du sol : au centre de la case, au sol).
 ;;; - Pipette (Alt + clic, ou I) : la couleur du voxel visé devient la couleur
@@ -47,9 +53,10 @@
    (last-thickness :initform -1 :accessor stroke-last-thickness))
   (:documentation "Un glisser en cours."))
 
-(defparameter *tool-labels* '(:place "Poser" :erase "Effacer" :paint "Peindre"))
+(defparameter *tool-labels* '(:place "Poser" :erase "Effacer" :paint "Peindre"
+                              :smooth "Adoucir" :chamfer "Chanfrein"))
 (defparameter *shape-labels* '(:voxel "Voxel" :line "Ligne" :box "Boîte" :sphere "Sphère"
-                               :fill "Remplir" :select "Sélection"
+                               :fill "Remplir" :round "Rond" :select "Sélection"
                                :pivot "Pivot (clic)"))
 
 (defun tool-label (tool) (getf *tool-labels* tool))
@@ -83,14 +90,24 @@ X0 Y0 Z0 X1 Y1 Z1, bornes comprises."
 
 (defun apply-tool (doc tool part x y z &optional (axis 1) (direction 1))
   "Applique TOOL (avec la couleur, le pinceau et la symétrie du document) à la
-case (X Y Z) de PART, dans l'entrée en cours."
-  (if (= 1 (doc-brush doc))
-      (edit-voxel doc part tool (doc-color doc) x y z)
-      (multiple-value-call #'edit-box doc part tool (doc-color doc)
-        (brush-box (doc-brush doc) axis direction x y z))))
+case (X Y Z) de PART, dans l'entrée en cours : une passe de sculpture, la
+boule de la forme Rond, le cube du pinceau, ou la case."
+  (cond ((sculpt-tool-p tool) (sculpt-at doc part tool x y z (sculpt-radius doc)))
+        ((eq (doc-shape doc) :round) (edit-ball doc part tool (doc-color doc) x y z (doc-brush doc)))
+        ((= 1 (doc-brush doc)) (edit-voxel doc part tool (doc-color doc) x y z))
+        (t (multiple-value-call #'edit-box doc part tool (doc-color doc)
+             (brush-box (doc-brush doc) axis direction x y z)))))
+
+(defun brush-shape (tool shape)
+  "La forme d'un trait : Rond pour la sculpture (sauf Sélection, Pivot)."
+  (if (and (sculpt-tool-p tool) (not (member shape '(:select :pivot)))) :round shape))
+
+(defun surface-shape-p (shape)
+  "Les traits qui suivent la surface sous la souris (et pas le plan du départ)."
+  (eq shape :round))
 
 (defun stroke-label (tool shape)
-  (if (eq shape :voxel)
+  (if (or (eq shape :voxel) (sculpt-tool-p tool))
       (tool-label tool)
       (format nil "~a : ~(~a~)" (tool-label tool) (shape-label shape))))
 
@@ -112,9 +129,9 @@ pour une pièce de finesse RESOLUTION (en voxels pour 1)."
 (defun begin-stroke (doc pick)
   "Commence un trait de l'outil et de la forme du document là où vise PICK.
 Renvoie le trait (ou NIL : rien à faire, ou remplissage déjà fait)."
-  (let ((tool (doc-tool doc))
-        (shape (doc-shape doc))
-        (part (doc-part doc)))
+  (let* ((tool (doc-tool doc))
+         (shape (brush-shape tool (doc-shape doc)))
+         (part (doc-part doc)))
     (when (and (eq shape :select) (null (pick-kind pick)))
       (doc-deselect doc))
     (when (eq shape :pivot)
@@ -178,7 +195,7 @@ petit côté du rectangle dans le plan, pour qu'elle soit ronde."
   "Voxel : applique l'outil à (X Y Z). Forme : refait l'aperçu du départ à
 (X Y Z), épaissi le long de l'axe du trait."
   (let ((tool (stroke-tool stroke)))
-    (if (eq (stroke-shape stroke) :voxel)
+    (if (member (stroke-shape stroke) '(:voxel :round))
         (apply-tool doc tool part x y z (stroke-axis stroke) (stroke-direction stroke))
         (let ((extra (* (stroke-extra stroke x y z) (stroke-direction stroke)))
               (select (eq (stroke-shape stroke) :select)))
@@ -199,7 +216,7 @@ petit côté du rectangle dans le plan, pour qu'elle soit ronde."
 (defun stroke-thicken (doc stroke steps)
   "Molette pendant une forme : épaisseur + STEPS (jamais sous une épaisseur
 nulle), aperçu refait. Pour une sphère, la molette corrige sa profondeur ronde."
-  (unless (eq (stroke-shape stroke) :voxel)
+  (unless (member (stroke-shape stroke) '(:voxel :round))
     (setf (stroke-thickness stroke)
           (max (if (eq (stroke-shape stroke) :sphere)
                    (- (sphere-depth stroke (stroke-last-x stroke) (stroke-last-y stroke)
@@ -215,19 +232,29 @@ nulle), aperçu refait. Pour une sphère, la molette corrige sa profondeur ronde
   "Prolonge STROKE sous le rayon de la souris (repère du modèle)."
   (let ((part (doc-part doc))
         (tool (stroke-tool stroke)))
-    (if (or (eq tool :place) (not (eq (stroke-shape stroke) :voxel)))
+    (cond
+      ((surface-shape-p (stroke-shape stroke))
+       ;; Rond et sculpture : la surface sous la souris (devant elle pour poser).
+       (when (eq :voxel (pick-ray pick part part-matrix ox oy oz dx dy dz))
+         (multiple-value-bind (x y z) (if (eq tool :place)
+                                          (pick-target pick)
+                                          (values (pick-x pick) (pick-y pick) (pick-z pick)))
+           (when (stroke-visit stroke x y z)
+             (draw-stroke-shape doc stroke part x y z)))))
+      ((or (eq tool :place) (not (eq (stroke-shape stroke) :voxel)))
         ;; Poser, et toutes les formes : sur le plan de la face de départ.
         (multiple-value-bind (x y z) (plane-cell pick part-matrix ox oy oz dx dy dz
                                                  (stroke-axis stroke) (stroke-plane stroke)
                                                  (stroke-coordinate stroke))
           (when (and x (stroke-visit stroke x y z))
-            (draw-stroke-shape doc stroke part x y z)))
+            (draw-stroke-shape doc stroke part x y z))))
+      (t
         (when (eq :voxel (pick-ray pick part part-matrix ox oy oz dx dy dz))
           (let ((x (pick-x pick)) (y (pick-y pick)) (z (pick-z pick)))
             (when (and (or (eq tool :paint)
                            (= (stroke-coordinate stroke) (case (stroke-axis stroke) (0 x) (1 y) (t z))))
                        (stroke-visit stroke x y z))
-              (apply-tool doc tool part x y z (stroke-axis stroke) (stroke-direction stroke))))))))
+              (apply-tool doc tool part x y z (stroke-axis stroke) (stroke-direction stroke)))))))))
 
 (defun end-stroke (doc)
   "Ferme l'entrée du trait (une sélection n'en ouvre pas)."

@@ -18,9 +18,9 @@
    (modified :initform nil :accessor doc-modified-p)
    (active-part :initform 0 :accessor doc-active-part :type fixnum)
    (color :initform 120 :accessor doc-color :type (integer 1 255))
-   (tool :initform :place :accessor doc-tool :type (member :place :erase :paint)
+   (tool :initform :place :accessor doc-tool :type (member :place :erase :paint :smooth :chamfer)
          :documentation "L'action de la souris.")
-   (shape :initform :voxel :accessor doc-shape :type (member :voxel :line :box :sphere :fill :select :pivot)
+   (shape :initform :voxel :accessor doc-shape :type (member :voxel :line :box :sphere :fill :round :select :pivot)
           :documentation "La forme de la souris : un voxel (trait), ligne, boîte, sphère,
 remplissage, sélection d'une boîte, ou pivot (un clic le pose sur la face visée).")
    (brush :initform 1 :accessor doc-brush :type (integer 1 16)

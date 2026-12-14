@@ -271,12 +271,14 @@ Renvoie leurs libellés."
         #'<))
 
 (define-mcp-tool "voxel_shape"
-    ((shape "shape" "string" "Forme." :required t :enum ("voxel" "line" "box" "sphere" "fill"))
+    ((shape "shape" "string" "Forme. round : boule de rayon radius centrée sur from." :required t :enum ("voxel" "line" "box" "sphere" "fill" "round"))
      (from "from" "array" "[x, y, z] : premier coin, début de la ligne, ou départ du remplissage." :required t)
      (to "to" "array" "[x, y, z] : coin opposé (bornes comprises) ou fin de la ligne. Pas pour voxel et fill.")
      (index "index" "integer" "Index de palette (1 à 255). Par défaut, la couleur active.")
-     (action "action" "string" "set (par défaut) : écrire partout ; place : seulement les cases vides ; erase : vider ; paint : recolorer les cases pleines."
-             :enum ("set" "place" "erase" "paint"))
+     (action "action" "string" "set (par défaut) : écrire partout ; place : seulement les cases vides ; erase : vider ; paint : recolorer les cases pleines ; smooth : adoucir (retire les voxels qui ont 9 voisins pleins ou moins sur 26, remplit les vides qui en ont 17 ou plus) ; chamfer : chanfreiner (retire les voxels qui ont du vide sur deux axes : une passe par voxel de biseau). smooth et chamfer agissent dans la boîte from–to (shape box) ou dans la boule (shape round), par passes."
+             :enum ("set" "place" "erase" "paint" "smooth" "chamfer"))
+     (radius "radius" "integer" "Pour round : rayon de la boule en voxels (1 : une case ; 3 par défaut).")
+     (passes "passes" "integer" "Pour smooth et chamfer : nombre de passes (1 par défaut ; pour chamfer, la largeur du biseau).")
      (hollow "hollow" "boolean" "Boîte ou sphère creuse (seulement la coquille).")
      (plane "plane" "string" "Pour fill : rester dans la couche perpendiculaire à cet axe (sinon en 3D)."
             :enum ("x" "y" "z"))
@@ -294,10 +296,13 @@ de voxels changés."
            (action (if action (intern (string-upcase action) :keyword) :set))
            (index (if (eq action :erase) 0 (or index (doc-color doc))))
            (from (parse-point from "from"))
+           (sculpt (member action '(:smooth :chamfer)))
            (to (if (member shape '(:line :box :sphere))
                    (parse-point (or to (error "Il faut to pour ~(~a~)." shape)) "to")
                    from))
            (symmetry (if symmetry (parse-axes symmetry) (doc-symmetry doc))))
+      (when (and sculpt (not (member shape '(:box :round))))
+        (error "smooth et chamfer : shape box ou round."))
       (unless (<= 0 index 255) (error "Index ~d hors de 0 à 255." index))
       (when (and (zerop index) (member action '(:place :paint)))
         (error "Index 0 : utiliser action erase."))
@@ -306,11 +311,25 @@ de voxels changés."
                 (setf (doc-symmetry doc) symmetry)
                 (unwind-protect
                      (with-edit (doc (or label (format nil "Claude : ~(~a~)" (shape-label shape))))
-                       (edit-shape doc target shape action index
-                                   (first from) (second from) (third from)
-                                   (first to) (second to) (third to)
-                                   :hollow hollow
-                                   :axis (and plane (position (char plane 0) "xyz")))
+                       (let ((radius (or radius 3)))
+                         (cond
+                           ((and sculpt (eq shape :round))
+                            (destructuring-bind (x y z) from
+                              (let ((r (1- radius)))
+                                (sculpt-cells doc target action
+                                              (sculpt-region doc target (- x r) (- y r) (- z r) (+ x r) (+ y r) (+ z r)
+                                                             :center from :radius radius)
+                                              (or passes 1)))))
+                           (sculpt
+                            (apply #'edit-sculpt doc target action (append from to (list :passes (or passes 1)))))
+                           ((eq shape :round)
+                            (apply #'edit-ball doc target action index (append from (list radius))))
+                           (t
+                            (edit-shape doc target shape action index
+                                        (first from) (second from) (third from)
+                                        (first to) (second to) (third to)
+                                        :hollow hollow
+                                        :axis (and plane (position (char plane 0) "xyz"))))))
                        (doc-edit-change-count doc))
                   (setf (doc-symmetry doc) saved)))))
         (format nil "~d voxel~:p changé~:p dans ~s." changed (voxel-part-name target))))))

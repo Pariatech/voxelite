@@ -21,10 +21,12 @@
   (member (first item) '(:label :brush-size :size-value :clip-name :duration-value :speed-value)))
 (defparameter *panel-rows*
   '(((:tool :place) (:tool :erase) (:tool :paint))
+    ((:tool :smooth) (:tool :chamfer))
     ((:shape :voxel) (:shape :line) (:shape :box))
-    ((:shape :sphere) (:shape :fill) (:hollow))
+    ((:shape :sphere) (:shape :fill) (:shape :round) (:hollow))
     ((:label "Symétrie") (:symmetry 0) (:symmetry 1) (:symmetry 2))
     ((:shape :select))
+    ((:sculpt-selection :smooth) (:sculpt-selection :chamfer))
     ((:label "Tourner") (:rotate 0) (:rotate 1) (:rotate 2))
     ((:label "Retourner") (:flip 0) (:flip 1) (:flip 2))
     ((:label "Pinceau") (:brush -1) (:brush-size) (:brush 1))))
@@ -83,6 +85,7 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
     (:tool (tool-label (second item)))
     (:shape (shape-label (second item)))
     (:hollow "Creux")
+    (:sculpt-selection (if (eq (second item) :smooth) "Adoucir sél." "Chanfr. sél."))
     ((:symmetry :rotate :flip) (case (second item) (0 "X") (1 "Y") (t "Z")))
     (:part (if (minusp (second item)) "<" ">"))
     (:brush (if (minusp (second item)) "-" "+"))
@@ -131,7 +134,7 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
     ((:clip :clip-name :new-clip :delete-clip :duration :duration-value :speed :speed-value
       :set-key :delete-key :key-rotate)
      nil)
-    ((:rotate :flip :part :brush :brush-size :label :new-part :new-child :delete-part
+    ((:rotate :flip :part :brush :brush-size :label :new-part :new-child :delete-part :sculpt-selection
       :parent :size :size-value)
      nil)))
 
@@ -143,6 +146,7 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
     (:symmetry (doc-toggle-symmetry doc (second item)))
     (:rotate (doc-rotate-selection doc (second item)))
     (:flip (doc-flip-selection doc (second item)))
+    (:sculpt-selection (doc-sculpt-selection doc (second item)))
     (:part (doc-set-active-part doc (+ (doc-active-part doc) (second item))))
     (:brush (setf (doc-brush doc) (max 1 (min *max-brush* (+ (doc-brush doc) (second item))))))
     (:new-part (doc-add-part doc))
