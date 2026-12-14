@@ -11,14 +11,22 @@
       (error "La scène courante n'est pas l'éditeur."))
     scene))
 
-(defmacro in-editor ((scene doc) &body body)
-  "BODY sur le thread principal, avec la scène et le document de l'éditeur."
+(defparameter *export-run-timeout* 120
+  "Secondes accordées à un export sur le thread principal (une planche de
+sprites en 16 directions dépasse de loin les 2 s d'une tâche ordinaire). Une
+tâche interrompue au milieu d'un rendu hors écran peut laisser le GPU dans un
+état faux et faire planter l'éditeur : mieux vaut attendre.")
+
+(defmacro in-editor ((scene doc &rest options) &body body)
+  "BODY sur le thread principal, avec la scène et le document de l'éditeur.
+OPTIONS : celles de CALL-IN-MAIN-THREAD (:run-timeout, :wait)."
   `(call-in-main-thread
     (lambda ()
       (let* ((,scene (require-editor))
              (,doc (scene-document ,scene)))
         (declare (ignorable ,scene ,doc))
-        ,@body))))
+        ,@body))
+    ,@options))
 
 (defun part-designator (part)
   "Nom ou index (JSON) d'une pièce, ou NIL pour la pièce active."
@@ -214,8 +222,11 @@ nombre de voxels changés."
 onglet, activer ou fermer un onglet (refuse un modèle modifié sans force),
 enregistrer, ou exporter le modèle de l'onglet actif (pose de repos, maillage
 glouton, couleurs par une texture palette 256 × 1) : path relatif dans
-exports/, par défaut le nom du fichier."
-  (in-editor (scene doc)
+exports/, par défaut le nom du fichier. Un export peut durer jusqu'à
+*export-run-timeout* secondes."
+  (in-editor (scene doc
+              :run-timeout (if (string= action "export") *export-run-timeout* game-kit::*job-run-timeout*)
+              :wait (if (string= action "export") (+ 5 *export-run-timeout*) game-kit::*job-wait-timeout*))
     (progn
       (cond ((and (string= action "export") (equal export-format "sprites"))
              (format nil "Exporté : ~{~a~^, ~}."
