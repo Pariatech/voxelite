@@ -51,7 +51,7 @@
    (document :initform (make-document :model (make-demo-model)) :accessor scene-document
              :documentation "Le document de l'onglet actif.")
    (open-dialog :initform nil :accessor scene-open-dialog
-                :documentation "La fenêtre Ouvrir (OPEN-DIALOG), ou NIL.")
+                :documentation "La fenêtre Ouvrir (FILE-DIALOG), ou NIL.")
    (title-edit :initform nil :accessor scene-title-edit
                :documentation "Le nom en cours de saisie (chaîne à pointeur de remplissage), ou NIL.")
    (tabs :initform nil :accessor %scene-tabs
@@ -759,35 +759,79 @@ ailleurs : renommer ; Échap : annuler."
                (and (mouse-button-pressed-p :mouse-button-left) (not (mouse-over-title-p))))
            (commit-title-edit scene)))))
 
-;;; Fenêtre Ouvrir (Ctrl + O) : les modèles de models/, filtrés par la saisie
+;;; Fenêtre Ouvrir (Ctrl + O) : naviguer dans les dossiers, filtrer par la saisie
 
-(defstruct (open-dialog (:constructor %make-open-dialog))
-  (names nil :type list)                  ; tous les modèles du dossier
-  (filter (make-array 32 :element-type 'character :fill-pointer 0 :adjustable t))
-  (matches #() :type simple-vector)       ; noms qui contiennent le filtre
-  (opened #() :type simple-vector)        ; vrai si déjà ouvert dans un onglet
-  (selected 0 :type fixnum)
-  (scroll 0 :type fixnum))
+(defclass file-dialog ()
+  ((directory :initform nil :accessor file-dialog-directory :documentation "Dossier affiché (absolu).")
+   (title :initform "" :accessor file-dialog-title :documentation "Son chemin, raccourci pour l'affichage.")
+   (names :initform nil :accessor file-dialog-names :documentation "Entrées du dossier (DIRECTORY-ENTRIES).")
+   (filter :initform (make-array 32 :element-type 'character :fill-pointer 0 :adjustable t)
+           :accessor file-dialog-filter)
+   (matches :initform #() :accessor file-dialog-matches :documentation "Entrées qui contiennent le filtre.")
+   (opened :initform #() :accessor file-dialog-opened :documentation "Vrai si déjà ouvert dans un onglet.")
+   (selected :initform 0 :accessor file-dialog-selected)
+   (scroll :initform 0 :accessor file-dialog-scroll))
+  (:documentation "La fenêtre Ouvrir (une classe : se redéfinit à chaud)."))
 
 (defparameter *open-dialog-rows* 12 "Lignes visibles de la fenêtre Ouvrir.")
 
 (defun open-dialog-refilter (scene dialog)
   "Recalcule la liste depuis le filtre (pas à chaque image : à chaque saisie)."
-  (let* ((matches (filter-models (open-dialog-names dialog) (open-dialog-filter dialog)))
+  (let* ((matches (filter-entries (file-dialog-names dialog) (file-dialog-filter dialog)))
          (tabs (scene-tabs scene)))
-    (setf (open-dialog-matches dialog) matches
-          (open-dialog-opened dialog)
+    (setf (file-dialog-matches dialog) matches
+          (file-dialog-opened dialog)
           (map 'simple-vector
-               (lambda (name) (and (tab-find tabs (namestring (resolve-model-path name))) t))
+               (lambda (entry) (and (eq (second entry) :file)
+                                    (tab-find tabs (namestring (third entry)))
+                                    t))
                matches)
-          (open-dialog-selected dialog) 0
-          (open-dialog-scroll dialog) 0)))
+          ;; Le premier dossier ou fichier plutôt que « .. ».
+          (file-dialog-selected dialog) (if (and (> (length matches) 1)
+                                                 (eq (second (svref matches 0)) :parent))
+                                            1 0)
+          (file-dialog-scroll dialog) 0)))
+
+(defun short-directory-title (directory width size)
+  "Le chemin de DIRECTORY, ~ pour le dossier personnel, coupé à gauche (…)
+pour tenir dans WIDTH pixels."
+  (let* ((path (namestring directory))
+         (home (namestring (user-homedir-pathname)))
+         (path (if (and (> (length path) (length home)) (string= home path :end2 (length home)))
+                   (concatenate 'string "~/" (subseq path (length home)))
+                   path)))
+    (loop while (and (> (length path) 4) (> (measure-text path size) width))
+          do (setf path (concatenate 'string "..." (subseq path 4))))
+    path))
+
+(defun open-dialog-enter (scene dialog directory)
+  "Affiche DIRECTORY ; le filtre est vidé."
+  (handler-case
+      (let ((entries (directory-entries directory)))
+        (setf (file-dialog-directory dialog) (uiop:ensure-directory-pathname directory)
+              (file-dialog-names dialog) entries
+              (fill-pointer (file-dialog-filter dialog)) 0)
+        (multiple-value-bind (x y width height row size) (open-dialog-layout)
+          (declare (ignore x y height row))
+          (setf (file-dialog-title dialog) (short-directory-title directory (- width 24) size)))
+        (open-dialog-refilter scene dialog))
+    (error (e) (say scene "Dossier illisible : ~a" e))))
+
+(defun open-dialog-choose (scene dialog entry)
+  "Entre dans un dossier, ou ouvre le modèle (la fenêtre se ferme)."
+  (if (eq (second entry) :file)
+      (progn (end-open-dialog scene)
+             (open-model scene (namestring (third entry))))
+      (open-dialog-enter scene dialog (third entry))))
 
 (defun begin-open-dialog (scene)
   (when (scene-title-edit scene) (commit-title-edit scene))
   (loop while (next-char))                ; le o de Ctrl + O ne filtre pas
-  (let ((dialog (%make-open-dialog :names (list-models))))
-    (open-dialog-refilter scene dialog)
+  (let* ((dialog (make-instance 'file-dialog))
+         (path (doc-path (scene-document scene)))
+         (start (or (and path (uiop:pathname-directory-pathname path))
+                    (models-directory))))
+    (open-dialog-enter scene dialog (if (uiop:directory-exists-p start) start (models-directory)))
     (setf *game-text-input* t
           (scene-open-dialog scene) dialog)))
 
@@ -796,7 +840,8 @@ ailleurs : renommer ; Échap : annuler."
         (scene-open-dialog scene) nil))
 
 (defun open-model (scene name)
-  "Ouvre le modèle NAME de models/ dans un nouvel onglet, ou active son onglet."
+  "Ouvre le modèle NAME (chemin absolu, ou nom dans models/) dans un nouvel
+onglet, ou active son onglet."
   (handler-case
       (let* ((path (namestring (resolve-model-path name)))
              (index (tab-find (scene-tabs scene) path)))
@@ -826,32 +871,37 @@ du texte, ordonnée de la première ligne de la liste."
         (when (< index *open-dialog-rows*) index)))))
 
 (defun open-dialog-keep-visible (dialog)
-  (let ((selected (open-dialog-selected dialog)))
-    (setf (open-dialog-scroll dialog)
+  (let ((selected (file-dialog-selected dialog)))
+    (setf (file-dialog-scroll dialog)
           (max (- selected (1- *open-dialog-rows*))
-               (min selected (open-dialog-scroll dialog))))))
+               (min selected (file-dialog-scroll dialog))))))
 
 (defun update-open-dialog (scene)
   "Saisie : filtre ; flèches, Page haut/bas : choisir ; Entrée ou clic : ouvrir ;
 molette : défiler ; Échap ou clic dehors : fermer."
   (let* ((dialog (scene-open-dialog scene))
-         (filter (open-dialog-filter dialog))
-         (count (length (open-dialog-matches dialog)))
+         (filter (file-dialog-filter dialog))
+         (count (length (file-dialog-matches dialog)))
          (changed nil))
     (loop for char = (next-char)
           while char
           when (and (model-name-char-p char) (< (length filter) 30))
             do (vector-push-extend char filter) (setf changed t))
-    (when (and (key-pressed-p :key-backspace :repeat t) (plusp (fill-pointer filter)))
-      (decf (fill-pointer filter))
-      (setf changed t))
+    (when (key-pressed-p :key-backspace :repeat t)
+      (if (plusp (fill-pointer filter))
+          (progn (decf (fill-pointer filter)) (setf changed t))
+          ;; Filtre vide : remonter d'un dossier.
+          (let ((dir (file-dialog-directory dialog)))
+            (unless (equal dir (uiop:pathname-parent-directory-pathname dir))
+              (open-dialog-enter scene dialog (uiop:pathname-parent-directory-pathname dir))
+              (return-from update-open-dialog)))))
     (when changed
       (open-dialog-refilter scene dialog)
-      (setf count (length (open-dialog-matches dialog))))
+      (setf count (length (file-dialog-matches dialog))))
     (flet ((move (delta)
              (when (plusp count)
-               (setf (open-dialog-selected dialog)
-                     (max 0 (min (1- count) (+ (open-dialog-selected dialog) delta))))
+               (setf (file-dialog-selected dialog)
+                     (max 0 (min (1- count) (+ (file-dialog-selected dialog) delta))))
                (open-dialog-keep-visible dialog))))
       (when (key-pressed-p :key-down :repeat t) (move 1))
       (when (key-pressed-p :key-up :repeat t) (move -1))
@@ -859,41 +909,39 @@ molette : défiler ; Échap ou clic dehors : fermer."
       (when (key-pressed-p :key-page-up :repeat t) (move (- *open-dialog-rows*)))
       (let ((wheel (mouse-wheel-move)))
         (unless (zerop wheel)
-          (setf (open-dialog-scroll dialog)
+          (setf (file-dialog-scroll dialog)
                 (max 0 (min (max 0 (- count *open-dialog-rows*))
-                            (- (open-dialog-scroll dialog) (round (* 3 wheel)))))))))
+                            (- (file-dialog-scroll dialog) (round (* 3 wheel)))))))))
     (let ((row (open-dialog-row-at (mouse-x) (mouse-y))))
       (multiple-value-bind (x y width height) (open-dialog-layout)
         (cond ((key-pressed-p :key-escape) (end-open-dialog scene))
               ((or (key-pressed-p :key-enter) (key-pressed-p :key-kp-enter))
                (when (plusp count)
-                 (let ((name (svref (open-dialog-matches dialog) (open-dialog-selected dialog))))
-                   (end-open-dialog scene)
-                   (open-model scene name))))
+                 (open-dialog-choose scene dialog
+                                     (svref (file-dialog-matches dialog) (file-dialog-selected dialog)))))
               ((mouse-button-pressed-p :mouse-button-left)
                (cond ((not (and (<= x (mouse-x) (+ x width)) (<= y (mouse-y) (+ y height))))
                       (end-open-dialog scene))
-                     ((and row (< (+ row (open-dialog-scroll dialog)) count))
-                      (let ((name (svref (open-dialog-matches dialog)
-                                         (+ row (open-dialog-scroll dialog)))))
-                        (end-open-dialog scene)
-                        (open-model scene name))))))))))
+                     ((and row (< (+ row (file-dialog-scroll dialog)) count))
+                      (open-dialog-choose scene dialog
+                                          (svref (file-dialog-matches dialog)
+                                                 (+ row (file-dialog-scroll dialog))))))))))))
 
 (defun draw-open-dialog (scene)
   "La fenêtre Ouvrir, par-dessus tout. Sans allocation."
   (let ((dialog (scene-open-dialog scene)))
     (multiple-value-bind (x y width height row size list-y) (open-dialog-layout)
       (let* ((pad 12)
-             (matches (open-dialog-matches dialog))
+             (matches (file-dialog-matches dialog))
              (count (length matches))
-             (scroll (open-dialog-scroll dialog))
+             (scroll (file-dialog-scroll dialog))
              (hover (open-dialog-row-at (mouse-x) (mouse-y))))
         (draw-rectangle 0 0 *window-width* *window-height* '(0 0 0 120))
         (draw-rectangle x y width height '(36 39 47))
-        (draw-text "Ouvrir un modèle" (+ x pad) (+ y pad) size :white)
+        (draw-text (file-dialog-title dialog) (+ x pad) (+ y pad) size :white)
         ;; Filtre.
         (let ((fy (+ y row 8))
-              (filter (open-dialog-filter dialog)))
+              (filter (file-dialog-filter dialog)))
           (draw-rectangle (+ x pad -4) (- fy 3) (- width (* 2 pad) -8) (+ size 6) '(55 60 72))
           (if (zerop (length filter))
               (draw-text "Filtrer : taper une partie du nom" (+ x pad) fy size '(140 145 160))
@@ -902,17 +950,19 @@ molette : défiler ; Échap ou clic dehors : fermer."
             (draw-rectangle (+ x pad (measure-text filter size) 2) fy 2 size '(230 230 230))))
         ;; Liste.
         (if (zerop count)
-            (draw-text "Aucun modèle." (+ x pad) list-y size '(160 160 170))
+            (draw-text "Aucun dossier ni modèle." (+ x pad) list-y size '(160 160 170))
             (loop for i from 0 below *open-dialog-rows*
                   for index = (+ i scroll)
                   while (< index count)
                   do (let ((ry (+ list-y (* i row))))
-                       (cond ((= index (open-dialog-selected dialog))
+                       (cond ((= index (file-dialog-selected dialog))
                               (draw-rectangle (+ x 4) ry (- width 8) row '(68 110 180)))
                              ((eql hover i)
                               (draw-rectangle (+ x 4) ry (- width 8) row '(52 56 68))))
-                       (draw-text (svref matches index) (+ x pad) (+ ry 5) size :white)
-                       (when (svref (open-dialog-opened dialog) index)
+                       (let ((entry (svref matches index)))
+                         (draw-text (first entry) (+ x pad) (+ ry 5) size
+                                    (if (eq (second entry) :file) :white '(150 190 240))))
+                       (when (svref (file-dialog-opened dialog) index)
                          (draw-text "ouvert" (- (+ x width) pad (measure-text "ouvert" size))
                                     (+ ry 5) size '(150 200 150))))))
         ;; Barre de défilement.
@@ -921,7 +971,7 @@ molette : défiler ; Échap ou clic dehors : fermer."
                  (thumb (max 12 (floor (* track *open-dialog-rows*) count)))
                  (ty (+ list-y (floor (* (- track thumb) scroll) (- count *open-dialog-rows*)))))
             (draw-rectangle (- (+ x width) 6) ty 3 thumb '(120 125 140))))
-        (draw-text "Entrée : ouvrir   Échap : fermer" (+ x pad) (- (+ y height) size pad)
+        (draw-text "Entrée : ouvrir   Retour arrière : dossier parent   Échap : fermer" (+ x pad) (- (+ y height) size pad)
                    (max 10 (floor (* size 3) 4)) '(150 150 160))))))
 
 ;;; Barre d'onglets, en haut de la vue, entre les panneaux

@@ -234,20 +234,40 @@ models/sans-titre.vxl). Renvoie le chemin."
           (doc-modified-p doc) nil)
     (doc-path doc)))
 
-(defun list-models (&optional (directory *models-directory*))
-  "Noms (sans .vxl) des modèles de DIRECTORY (relatif au dossier courant, ou
-absolu), dans l'ordre alphabétique."
-  (let ((dir (uiop:ensure-directory-pathname
-              (if (uiop:absolute-pathname-p directory)
-                  directory
-                  (merge-pathnames directory (uiop:getcwd))))))
-    (sort (mapcar #'pathname-name (directory (make-pathname :name :wild :type "vxl" :defaults dir)))
-          #'string-lessp)))
+(defun models-directory ()
+  "Le dossier des modèles, absolu."
+  (uiop:ensure-directory-pathname
+   (if (uiop:absolute-pathname-p *models-directory*)
+       *models-directory*
+       (merge-pathnames *models-directory* (uiop:getcwd)))))
 
-(defun filter-models (names filter)
-  "Les noms de NAMES qui contiennent FILTER, sans tenir compte de la casse, dans
-un vecteur simple."
-  (coerce (remove-if-not (lambda (name) (search filter name :test #'char-equal)) names)
+(defun directory-entries (directory)
+  "Contenu de DIRECTORY pour la fenêtre Ouvrir : listes (libellé genre chemin),
+genre :parent (« .. », sauf à la racine), :directory (libellé « nom/ ») ou
+:file (modèle .vxl, libellé sans extension). Dossiers puis fichiers, dans
+l'ordre alphabétique ; les dossiers et fichiers cachés (point) sont omis."
+  (let* ((dir (uiop:ensure-directory-pathname directory))
+         (parent (uiop:pathname-parent-directory-pathname dir))
+         (dirs (loop for sub in (uiop:subdirectories dir)
+                     for name = (car (last (pathname-directory sub)))
+                     unless (and (stringp name) (plusp (length name)) (char= (char name 0) #\.))
+                       collect (list (format nil "~a/" name) :directory sub)))
+         (files (loop for file in (uiop:directory-files dir)
+                      when (and (equalp (pathname-type file) "vxl")
+                                (pathname-name file)
+                                (char/= (char (pathname-name file) 0) #\.))
+                        collect (list (pathname-name file) :file file))))
+    (append (unless (equal parent dir) (list (list ".." :parent parent)))
+            (sort dirs #'string-lessp :key #'first)
+            (sort files #'string-lessp :key #'first))))
+
+(defun filter-entries (entries filter)
+  "Les entrées dont le libellé contient FILTER, sans tenir compte de la casse
+(« .. » toujours), dans un vecteur simple."
+  (coerce (remove-if-not (lambda (entry)
+                           (or (eq (second entry) :parent)
+                               (search filter (first entry) :test #'char-equal)))
+                         entries)
           'simple-vector))
 
 (defun model-name-char-p (char)
