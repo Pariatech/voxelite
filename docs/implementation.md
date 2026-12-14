@@ -146,7 +146,7 @@ Chaque outil passe par `call-in-main-thread` et par les commandes du §2.4 : une
 7. ✅ **Planches de sprites** et chargement d'un modèle dans rogue-dungeon-crawler (validation du module game-kit en conditions réelles). Planches : `export/sprites.lisp`, rendu hors écran par le shader propre (fond transparent, `read-render-target-rgba` de game-kit), vue orthographique de face (ou `pitch`), lumière fixe par rapport à la caméra, cadrage commun à toutes les cases ; description `.lisp` lue par `read-sprite-sheet-description` de rogue-dungeon-crawler. Chargement dans le jeu : **en glTF, pas en `.vxl`** (choix de l'utilisateur : un format standard) ; game-kit a un lecteur glTF général (`gltf.lisp` : `.glb` et `.gltf`, hiérarchie, couleur de base, animations LINEAR / STEP / CUBICSPLINE, pose sans allocation, dessin par le shader PS1 ou propre). La scène d'essai du jeu montre un coffre et un chevalier en glTF et le même chevalier en planche de sprites.
 8. **Sculpture** (idée de l'utilisateur, plan à écrire et à faire relire) : ébaucher en gros blocs, puis subdiviser (×2, ×4, ×8) pour sculpter et ajouter du détail. Piste retenue : une taille de voxel par pièce (« Subdiviser » coupe chaque bloc en 2³, 4³ ou 8³ de même couleur ; un détail fin va dans une pièce enfant plus fine), puis des pinceaux de sculpture (creuser / ajouter au pinceau rond, adoucir, chanfreiner). Écartée pour l'instant : la subdivision bloc par bloc (octree : tout le stockage, le maillage et les outils à refaire, jonctions en T entre tailles).
 
-### Jalon 8 : sculpture (plan, à relire)
+### Jalon 8 : sculpture (plan relu)
 
 **Idée.** On ébauche en gros blocs, puis on affine : une pièce passe à une
 finesse ×2, ×4 ou ×8 (chaque bloc devient 2³, 4³ ou 8³ voxels de sa couleur,
@@ -209,25 +209,28 @@ enfant prend celle de son parent.
    couleur la plus présente autour). Un passage par trait, sur un instantané
    (pas d'effet de cascade dans le même passage). Les seuils seront réglés à
    l'essai.
+6. **Chanfreiner** (nouvelle action, dans une boule de rayon R ou sur la
+   sélection, largeur L voxels) : L passages ; chacun retire les voxels pleins
+   qui ont du vide sur deux faces perpendiculaires (une arête vive, ou un
+   coin), sur un instantané du passage. Les arêtes deviennent un biseau à 45°
+   de L voxels ; les faces planes ne bougent pas.
 
 **Étapes et vérifications.** (a) game-kit : finesse, pose à deux matrices,
 `.vxl` v2, shaders ; tests (pose d'une pièce ×2 et de son enfant, aller-retour
 v1 → v2, pas d'allocation). (b) voxelite : Subdiviser / Simplifier, visée,
 panneau, MCP, exports ; tests (la forme ne bouge pas, annulation, la visée
 d'une pièce ×4, glTF d'une pièce ×2 aux mêmes bornes dans Blender). (c)
-pinceau Rond et Adoucir ; tests sur des formes connues (un cube adouci perd
-ses coins). Essai à la souris, benchmark (0 octet par image), un commit par
+pinceau Rond, Adoucir et Chanfreiner ; tests sur des formes connues (un cube
+adouci perd ses coins ; un cube chanfreiné de L garde ses faces et perd
+L(L+1)/2 voxels par arête et par tranche). Essai à la souris, benchmark (0 octet par image), un commit par
 étape.
 
 **Pas maintenant.** Subdivision bloc par bloc (octree), finesse ×16, finesse
-différente selon les axes, chanfrein d'arêtes (Adoucir le couvre en partie),
-pinceaux « gonfler » et « aplatir ».
+différente selon les axes, pinceaux « gonfler » et « aplatir ».
 
-**Questions ouvertes.**
-- La finesse ×8 au plus suffit-elle ?
-- Simplifier : la règle « au moins la moitié pleine, couleur la plus
-  présente » convient-elle ?
-- Veux-tu le chanfrein dès ce jalon ?
+**Décidé avec l'utilisateur** : finesse ×8 au plus ; Simplifier garde la
+couleur la plus présente si la cellule est au moins à moitié pleine ; le
+chanfrein est dans ce jalon.
 
 ### À faire plus tard (animation)
 
