@@ -87,7 +87,9 @@ Le modèle de démonstration (`models/demo.vxl`) s'ouvre au démarrage. Les mod�
 | Flèches, Page haut/bas | déplacer la sélection (Maj : × 8) ; R : tourner ; Suppr : effacer ; Entrée : poser |
 | Alt + flèches | déplacer la pièce active d'un voxel (Maj : d'un bloc) |
 | Ctrl + Z, Ctrl + Maj + Z (ou Ctrl + Y) | annuler, rétablir (Ctrl + W sur un clavier AZERTY) |
-| Ctrl + S, Ctrl + N | enregistrer, nouveau modèle |
+| Ctrl + S, Ctrl + N | enregistrer, nouveau modèle (dans un nouvel onglet) |
+| Ctrl + Tab, Ctrl + Maj + Tab (ou Ctrl + Page bas/haut) | onglet suivant, précédent |
+| Ctrl + F4, ou clic sur x ou du milieu sur l'onglet | fermer l'onglet (Maj : sans enregistrer) ; + : nouveau modèle |
 | Ctrl + E, Ctrl + Maj + E | exporter OBJ et glTF ; planche de sprites |
 
 | Animation | |
@@ -116,7 +118,7 @@ En plus des outils `game_*` de game-kit (évaluer, recharger, capture, saisie si
 | `voxel_palette` | lire, changer la palette, couleur active |
 | `voxel_part` | créer, régler (nom, parent, pivot, décalage, rotation, finesse), redimensionner, supprimer des pièces |
 | `voxel_keyframe` | clés et clips, lecture |
-| `voxel_file` | nouveau, ouvrir, enregistrer, exporter (obj, gltf, sprites) |
+| `voxel_file` | onglets (nouveau, ouvrir, activer, fermer), enregistrer, exporter (obj, gltf, sprites) |
 | `voxel_undo` | annuler, rétablir |
 
 Le serveur n'écoute que sur `127.0.0.1` et exige le jeton. `game_eval` évalue du Lisp arbitraire : voir la section Sécurité de game-kit.

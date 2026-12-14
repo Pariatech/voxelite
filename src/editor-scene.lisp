@@ -48,7 +48,10 @@
   ((view :initform (make-view :distance 40f0) :accessor scene-view)
    (target :initform (make-instance 'render-target) :reader scene-target)
    (grid-mesh :initform nil :accessor scene-grid-mesh)
-   (document :initform (make-document :model (make-demo-model)) :accessor scene-document)
+   (document :initform (make-document :model (make-demo-model)) :accessor scene-document
+             :documentation "Le document de l'onglet actif.")
+   (tabs :initform nil :accessor %scene-tabs
+         :documentation "Les onglets (TAB-SET), créés au premier usage avec le document ouvert.")
    (renderer :initform (make-voxel-renderer) :reader scene-renderer)
    (pose :initform (make-voxel-pose) :reader scene-pose)
    (pick :initform (make-pick) :reader scene-pick)
@@ -164,14 +167,66 @@ GL) et refait les chunks sales du modèle."
   (ensure-meshes scene)
   scene)
 
+(defun scene-tabs (scene)
+  (or (%scene-tabs scene)
+      (setf (%scene-tabs scene) (make-tab-set (scene-document scene) (scene-view scene)))))
+
+(defun leave-document (scene)
+  "Avant de quitter le document actif : pose la sélection flottante, ferme
+l'entrée ouverte, oublie le trait et les glisser en cours."
+  (let ((doc (scene-document scene)))
+    (doc-commit-floating doc)
+    (when (doc-edit doc) (end-edit doc)))
+  (when (scene-dragging scene) (release-mouse))
+  (setf (scene-stroke scene) nil (scene-scrubbing scene) nil (scene-dragging scene) nil))
+
+(defun show-current-tab (scene)
+  "La scène montre l'onglet actif : son document et sa vue (le renderer suit
+les pièces du modèle)."
+  (let ((tab (current-tab (scene-tabs scene))))
+    (setf (scene-document scene) (tab-document tab)
+          (scene-view scene) (tab-view tab))
+    (update-pose scene)
+    tab))
+
 (defun set-document (scene doc)
-  "Remplace le document ouvert (le renderer suit les nouvelles pièces)."
-  (doc-commit-floating (scene-document scene))
-  (when (doc-edit (scene-document scene)) (end-edit (scene-document scene)))
-  (setf (scene-stroke scene) nil
-        (scene-document scene) doc)
+  "Remplace le document de l'onglet actif."
+  (scene-tabs scene)
+  (leave-document scene)
+  (setf (tab-document (current-tab (scene-tabs scene))) doc)
+  (show-current-tab scene)
   (frame-model scene)
   doc)
+
+(defun open-tab (scene doc)
+  "Ouvre DOC dans un nouvel onglet, qui devient l'actif."
+  (scene-tabs scene)
+  (leave-document scene)
+  (tab-add (scene-tabs scene) doc)
+  (show-current-tab scene)
+  (frame-model scene)
+  doc)
+
+(defun switch-tab (scene index)
+  "L'onglet INDEX devient l'actif."
+  (unless (= index (tab-set-active (scene-tabs scene)))
+    (leave-document scene)
+    (tab-select (scene-tabs scene) index)
+    (show-current-tab scene))
+  (scene-document scene))
+
+(defun close-tab (scene index &key force)
+  "Ferme l'onglet INDEX (refuse un modèle modifié sans FORCE)."
+  (let* ((tabs (scene-tabs scene))
+         (closing (tab-at tabs index)))
+    (when (eq closing (current-tab tabs))
+      (leave-document scene))
+    (let ((title (doc-title (tab-document closing)))
+          (fresh (= 1 (tab-count tabs))))
+      (tab-remove tabs index :force force)
+      (show-current-tab scene)
+      (when fresh (frame-model scene))
+      title)))
 
 (defun reset-demo (scene)
   "Ouvre un modèle de démonstration neuf."
@@ -378,7 +433,15 @@ note la poignée sous la souris. Sans allocation."
                (handler-case (say scene "Enregistré : ~a" (file-namestring (doc-save doc)))
                  (error (e) (say scene "Échec de l'enregistrement : ~a" e))))
               ((scene-stroke scene))
-              ((key-pressed-p :key-n) (new-model scene (shift-down-p)))
+              ((key-pressed-p :key-n) (new-model scene))
+              ((or (key-pressed-p :key-tab) (key-pressed-p :key-page-down) (key-pressed-p :key-page-up))
+               (switch-tab scene (tab-step (scene-tabs scene)
+                                           (if (or (key-pressed-p :key-page-up)
+                                                   (and (key-pressed-p :key-tab) (shift-down-p)))
+                                               -1 1)))
+               (say scene "~a" (doc-title (scene-document scene))))
+              ((key-pressed-p :key-f4)
+               (close-tab-saying scene (tab-set-active (scene-tabs scene)) (shift-down-p)))
               ((and (key-pressed-p :key-e) (shift-down-p))
                ;; Planche de sprites (export/sprites.lisp, chargé après).
                (handler-case
@@ -481,14 +544,14 @@ note la poignée sous la souris. Sans allocation."
           (when (key-pressed-p :key-right-bracket :repeat t)
             (setf (doc-color doc) (1+ (mod (doc-color doc) 255)))))))
 
-(defun new-model (scene force)
-  "Ctrl + N : nouveau modèle d'une pièce de *DEFAULT-PART-SIZE* ; refuse
-d'abandonner des modifications sauf si FORCE (Ctrl + Maj + N)."
-  (let ((doc (scene-document scene)))
-    (if (and (doc-modified-p doc) (not force))
-        (say scene "Modifications non enregistrées : Ctrl+S, ou Ctrl+Maj+N pour les abandonner.")
-        (progn (set-document scene (make-document))
-               (say scene "Nouveau modèle : ~{~d~^×~}." *default-part-size*)))))
+(defun new-model (scene)
+  "Ctrl + N : nouveau modèle d'une pièce de *DEFAULT-PART-SIZE*, dans un nouvel onglet."
+  (open-tab scene (make-document))
+  (say scene "Nouveau modèle : ~{~d~^×~}." *default-part-size*))
+
+(defun close-tab-saying (scene index force)
+  (handler-case (say scene "Fermé : ~a" (close-tab scene index :force force))
+    (error (e) (say scene "~a" e))))
 
 (defun paste-here (scene)
   "Colle sous la souris (la case visée), sinon au coin de la sélection, sinon
@@ -595,7 +658,7 @@ Alt, les flèches déplacent la pièce."
                           (float dt 1f0))))
     (when (and (key-pressed-p :key-f) (not (command-down-p)))
       (frame-model scene))
-    (when (and (key-pressed-p :key-tab) (not (scene-stroke scene)))
+    (when (and (key-pressed-p :key-tab) (not (command-down-p)) (not (scene-stroke scene)))
       (setf (pick-kind (scene-pick scene)) nil)
       (enter-fly scene))))
 
@@ -623,9 +686,73 @@ sinon le repos. Sans allocation."
       (setf (scene-message scene) nil)))
   (doc-advance (scene-document scene) dt)
   (update-pose scene)
-  (if (eq (view-mode (scene-view scene)) :fly)
-      (update-fly scene dt)
-      (update-orbit scene dt)))
+  (cond ((eq (view-mode (scene-view scene)) :fly)
+         (update-fly scene dt))
+        ((and (mouse-over-tab-bar-p) (not (scene-stroke scene)) (not (scene-gizmo-drag scene))
+              (not (scene-dragging scene))
+              (or (mouse-button-pressed-p :mouse-button-left)
+                  (mouse-button-pressed-p :mouse-button-middle)))
+         (tab-bar-click scene))
+        (t (update-orbit scene dt))))
+
+;;; Barre d'onglets, en haut de la vue, entre les panneaux
+
+(defun tab-bar-layout (count)
+  "Valeurs multiples : x de départ, hauteur, largeur d'un onglet, x du bouton +,
+taille du texte."
+  (let* ((height (tab-bar-height))
+         (x0 (parts-panel-width))
+         (available (- (panel-x) x0 height 8))
+         (width (max height (min (ui 210) (floor available (max 1 count))))))
+    (values x0 height width (+ x0 (* count width)) (max 12 (text-size 30)))))
+
+(defun tab-bar-hit (count mx)
+  "Ce qui est sous la souris en MX dans la barre : (values :tab i), (values
+:close i), :new ou NIL."
+  (multiple-value-bind (x0 height width plus-x) (tab-bar-layout count)
+    (cond ((<= plus-x mx (+ plus-x height)) :new)
+          ((and (<= x0 mx) (< mx plus-x))
+           (let* ((index (floor (- mx x0) width))
+                  (right (+ x0 (* (1+ index) width))))
+             (values (if (>= mx (- right height)) :close :tab) index))))))
+
+(defun tab-bar-click (scene)
+  "Clic gauche : activer un onglet, le fermer (×, Maj : sans enregistrer) ou en
+ouvrir un (+). Clic du milieu : fermer."
+  (let ((tabs (scene-tabs scene))
+        (middle (mouse-button-pressed-p :mouse-button-middle)))
+    (multiple-value-bind (what index) (tab-bar-hit (tab-count tabs) (mouse-x))
+      (case what
+        (:new (unless middle (new-model scene)))
+        ((:tab :close)
+         (if (or middle (eq what :close))
+             (close-tab-saying scene index (shift-down-p))
+             (switch-tab scene index)))))))
+
+(defun draw-tab-bar (scene)
+  "Les onglets : le nom du modèle (* s'il est modifié), × pour fermer ; + pour
+un nouveau modèle. Sans allocation."
+  (let ((tabs (scene-tabs scene)))
+    (multiple-value-bind (x0 height width plus-x size) (tab-bar-layout (tab-count tabs))
+      (let ((ty (floor (- height size) 2))
+            (hover (and (mouse-over-tab-bar-p) (mouse-x))))
+        (draw-rectangle x0 0 (- (panel-x) x0) height '(24 26 31))
+        (dotimes (i (tab-count tabs))
+          (let* ((doc (tab-document (tab-at tabs i)))
+                 (x (+ x0 (* i width)))
+                 (active (= i (tab-set-active tabs)))
+                 (close-x (- (+ x width) height)))
+            (draw-rectangle x 0 (- width 2) height
+                            (cond (active '(52 56 66)) ((and hover (<= x hover (+ x width))) '(42 45 53))
+                                  (t '(34 36 43))))
+            (when active (draw-rectangle x (- height 3) (- width 2) 3 '(70 110 180)))
+            (let ((w (draw-label (doc-title doc) (+ x 8) ty size (if active :white :lightgray))))
+              (when (doc-modified-p doc)
+                (draw-text " *" (+ x 8 w) ty size :orange)))
+            (draw-text "x" (+ close-x (floor (- height (measure-text "x" size)) 2)) ty size
+                       (if (and hover (<= close-x hover (+ close-x height))) :white :gray))))
+        (draw-text "+" (+ plus-x (floor (- height (measure-text "+" size)) 2)) ty size
+                   (if (and hover (<= plus-x hover (+ plus-x height))) :white :lightgray))))))
 
 ;;; Dessin
 
@@ -761,6 +888,7 @@ sinon le repos. Sans allocation."
     (end-3d)
     (blit-render-target target 0 0 *window-width* *window-height*)
     (draw-hud scene)
+    (draw-tab-bar scene)
     (when (doc-animating-p (scene-document scene))
       (draw-timeline scene))
     (draw-parts-panel scene)
@@ -769,15 +897,17 @@ sinon le repos. Sans allocation."
 (defun draw-hud (scene)
   (let ((size (text-size 20))
         (fly (eq (view-mode (scene-view scene)) :fly)))
-    (draw-text (if fly "Vol libre" "Orbite") (+ (parts-panel-width) 12) 10 (text-size 24) :white)
+    (draw-text (if fly "Vol libre" "Orbite") (+ (parts-panel-width) 12) (+ (tab-bar-height) 8)
+               (text-size 24) :white)
     (when (doc-animating-p (scene-document scene))
-      (draw-text "Animation" (+ (parts-panel-width) 12) (+ 14 (text-size 24)) (text-size 24) :yellow))
+      (draw-text "Animation" (+ (parts-panel-width) 12) (+ (tab-bar-height) 12 (text-size 24))
+                 (text-size 24) :yellow))
     (draw-text (cond (fly
                    "Souris : regarder   WASD/ZQSD : avancer   E/Q : monter/descendre   Maj : vite   Tab/Echap : orbite")
                      ((doc-animating-p (scene-document scene))
                       "Clic : piece / timeline   Fleches : tourner (Maj : 5)   Alt+fleches : deplacer   K : cle   Maj+K : retirer   I : courbe   , . : image (Maj : cle)   Entree : lecture   T : repos   Ctrl+Z/S/E")
                      (t
-                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Espace/Maj+Espace : monter/descendre   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   T : animer   Ctrl+Z/S/N/E"))
+                   "Clic : outil   Alt+clic : pipette   B E P : action   1-5 : forme   - = : pinceau   6 : selection   H : creux   X Y Z : symetrie   Droit : tourner   Espace/Maj+Espace : monter/descendre   Milieu : deplacer   Molette : zoom/epaisseur   F : cadrer   Tab : vol libre   T : animer   Ctrl+Z/S/N/E   Ctrl+Tab : onglet   Ctrl+F4 : fermer"))
                (+ (parts-panel-width) 12) (- *window-height* size 10) size :lightgray)))
 
 (defun draw-timeline (scene)

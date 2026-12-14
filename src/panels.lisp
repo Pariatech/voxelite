@@ -190,9 +190,19 @@ des boutons de hauteur BUTTON, avec la case de l'élément (BX BY BW BH)."
                  (doc-key-rotate doc (second item) (* (if (shift-down-p) -1 1) *key-rotation-step*)))
     ((:label :brush-size :size-value :clip-name :duration-value :speed-value) nil)))
 
+(defun tab-bar-height ()
+  "Hauteur de la barre d'onglets, en haut de la vue."
+  (+ (max 12 (text-size 30)) 12))
+
+(defun mouse-over-tab-bar-p ()
+  (and (< (mouse-y) (tab-bar-height))
+       (< (parts-panel-width) (mouse-x) (panel-x))))
+
 (defun mouse-over-panel-p ()
-  "Vrai au-dessus d'un des deux panneaux (outils à droite, pièces à gauche)."
-  (or (>= (mouse-x) (panel-x)) (< (mouse-x) (parts-panel-width))))
+  "Vrai au-dessus d'un des deux panneaux (outils à droite, pièces à gauche) ou
+de la barre d'onglets."
+  (or (>= (mouse-x) (panel-x)) (< (mouse-x) (parts-panel-width))
+      (< (mouse-y) (tab-bar-height))))
 
 (defun panel-click (doc mx my)
   "Clic gauche en (MX MY) sur le panneau : bouton ou couleur. Renvoie vrai si

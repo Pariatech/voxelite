@@ -16,6 +16,8 @@
    (path :initarg :path :initform nil :accessor doc-path
          :documentation "Fichier .vxl, ou NIL pour un modèle jamais enregistré.")
    (modified :initform nil :accessor doc-modified-p)
+   (title-cache :initform (cons nil "sans titre") :accessor doc-title-cache
+                :documentation "Le dernier chemin vu par DOC-TITLE et son nom de fichier.")
    (active-part :initform 0 :accessor doc-active-part :type fixnum)
    (color :initform 120 :accessor doc-color :type (integer 1 255))
    (tool :initform :place :accessor doc-tool :type (member :place :erase :paint :smooth :chamfer)
@@ -69,16 +71,16 @@ Erreur si elle n'existe pas."
     (or (voxel-model-part model (or designator (doc-active-part doc)))
         (error "Pas de pièce ~s (~d pièces)." designator (voxel-model-part-count model)))))
 
-(defvar *title-cache* (cons nil "sans titre")
-  "Le dernier chemin vu par DOC-TITLE et son nom de fichier : le panneau le
-demande à chaque image, et FILE-NAMESTRING alloue.")
-
 (defun doc-title (doc)
-  (let ((path (doc-path doc)))
+  "Nom de fichier du document, ou « sans titre ». Gardé avec le chemin dont il
+vient : le panneau et les onglets le demandent à chaque image, et
+FILE-NAMESTRING alloue."
+  (let ((path (doc-path doc))
+        (cache (doc-title-cache doc)))
     (cond ((null path) "sans titre")
-          ((eq path (car *title-cache*)) (cdr *title-cache*))
+          ((eq path (car cache)) (cdr cache))
           (t (let ((title (file-namestring path)))
-               (setf *title-cache* (cons path title))
+               (setf (doc-title-cache doc) (cons path title))
                title)))))
 
 ;;; Entrées d'historique

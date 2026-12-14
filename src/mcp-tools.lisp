@@ -115,13 +115,21 @@
                     (voxel-clip-tracks clip))))
 
 (define-mcp-tool "voxel_info" ()
-    "Le modèle ouvert en JSON : fichier, modifié ?, outil, couleur active, pièces
+    "Le modèle de l'onglet actif en JSON, et les onglets (tabs, active_tab) : fichier, modifié ?, outil, couleur active, pièces
 (index, nom, parent, taille W H D, pivot, décalage, nombre de voxels), couleurs
 utilisées (index → #RRGGBB), tailles de l'historique. Repère : X vers la droite,
 Y vers le haut, Z vers l'avant ; le voxel (x y z) occupe le cube
 (x y z)–(x+1 y+1 z+1) de sa pièce."
   (in-editor (scene doc)
-    (with-output-to-string (s) (yason:encode (document-info doc) s))))
+    (let ((info (document-info doc))
+          (tabs (scene-tabs scene)))
+      (setf (gethash "active_tab" info) (tab-set-active tabs)
+            (gethash "tabs" info) (loop for i below (tab-count tabs)
+                                        for tab-doc = (tab-document (tab-at tabs i))
+                                        collect (ht "title" (doc-title tab-doc)
+                                                    "file" (or (doc-path tab-doc) nil)
+                                                    "modified" (json-value (doc-modified-p tab-doc)))))
+      (with-output-to-string (s) (yason:encode info s)))))
 
 (defun slice-text (part axis coordinate)
   "Tranche de PART en texte : deux chiffres hexadécimaux par voxel (index de
@@ -185,8 +193,9 @@ nombre de voxels changés."
               changed (voxel-part-name target) outside))))
 
 (define-mcp-tool "voxel_file"
-    ((action "action" "string" "new : nouveau modèle ; open : ouvrir ; save : enregistrer ; export : exporter (format)."
-             :required t :enum ("new" "open" "save" "export"))
+    ((action "action" "string" "new : nouveau modèle (nouvel onglet) ; open : ouvrir (nouvel onglet, ou celui où le fichier est déjà ouvert) ; save : enregistrer ; export : exporter (format) ; tab : activer l'onglet tab ; close : fermer l'onglet tab (l'actif par défaut)."
+             :required t :enum ("new" "open" "save" "export" "tab" "close"))
+     (tab "tab" "integer" "Pour tab et close : index de l'onglet (0 = le premier ; voxel_info les liste).")
      (export-format "format" "string" "Pour export : obj (+ .mtl et texture palette), gltf (.glb, hiérarchie des pièces, clips) ou sprites (planche PNG : 8 rangées de directions, de face et tout le tour par la droite (ou 5 avec directions, le jeu fait le reste en miroir) × les images des clips, + sa description .lisp pour make-sprite-sheet de rogue-dungeon-crawler). obj et gltf par défaut."
              :enum ("obj" "gltf" "sprites"))
      (clips "clips" "array" "Pour sprites : noms des clips (tous par défaut).")
@@ -199,16 +208,14 @@ nombre de voxels changés."
      (scale "scale" "number" "Pour export : taille d'un voxel dans le fichier (1 par défaut).")
      (path "path" "string" "Fichier .vxl (relatif : dans models/). Pour open, et save sous un autre nom.")
      (size "size" "array" "Pour new : [w, h, d] de la première pièce (32 × 32 × 32 par défaut).")
-     (force "force" "boolean" "Pour new et open : abandonner les modifications non enregistrées."))
-    "Nouveau modèle, ouvrir ou enregistrer un fichier .vxl, ou exporter le modèle
-(pose de repos, maillage glouton, couleurs par une texture palette 256 × 1) :
-path relatif dans exports/, par défaut le nom du fichier. Refuse d'abandonner
-un modèle modifié sans force."
+     (force "force" "boolean" "Pour close : abandonner les modifications non enregistrées."))
+    "Onglets et fichiers : nouveau modèle ou fichier .vxl ouvert dans un nouvel
+onglet, activer ou fermer un onglet (refuse un modèle modifié sans force),
+enregistrer, ou exporter le modèle de l'onglet actif (pose de repos, maillage
+glouton, couleurs par une texture palette 256 × 1) : path relatif dans
+exports/, par défaut le nom du fichier."
   (in-editor (scene doc)
-    (flet ((check-unsaved ()
-             (when (and (doc-modified-p doc) (not force))
-               (error "Le modèle ~a a des modifications non enregistrées : enregistrer, ou force."
-                      (doc-title doc)))))
+    (progn
       (cond ((and (string= action "export") (equal export-format "sprites"))
              (format nil "Exporté : ~{~a~^, ~}."
                      (apply #'scene-export-sprites scene
@@ -229,19 +236,34 @@ un modèle modifié sans force."
              (format nil "Enregistré : ~a" (doc-save doc path)))
             ((string= action "open")
              (unless path (error "Il faut un chemin."))
-             (check-unsaved)
-             (let ((new (open-document path)))
-               (set-document scene new)
-               (format nil "Ouvert : ~a (~d pièce~:p)." (doc-path new)
-                       (voxel-model-part-count (doc-model new)))))
+             (let* ((new (open-document path))
+                    (index (tab-find (scene-tabs scene) (doc-path new))))
+               (if index
+                   (progn (switch-tab scene index)
+                          (format nil "Déjà ouvert : onglet ~d activé (~a)." index (doc-title (scene-document scene))))
+                   (progn (open-tab scene new)
+                          (format nil "Ouvert dans l'onglet ~d : ~a (~d pièce~:p)."
+                                  (tab-set-active (scene-tabs scene)) (doc-path new)
+                                  (voxel-model-part-count (doc-model new)))))))
+            ((string= action "tab")
+             (unless tab (error "Il faut l'index de l'onglet (tab)."))
+             (switch-tab scene tab)
+             (format nil "Onglet ~d : ~a." tab (doc-title (scene-document scene))))
+            ((string= action "close")
+             (let ((index (or tab (tab-set-active (scene-tabs scene)))))
+               (unless (< -1 index (tab-count (scene-tabs scene)))
+                 (error "Pas d'onglet ~d (il y en a ~d)." index (tab-count (scene-tabs scene))))
+               (format nil "Fermé : ~a. Onglet actif : ~d (~a)."
+                       (close-tab scene index :force force)
+                       (tab-set-active (scene-tabs scene)) (doc-title (scene-document scene)))))
             ((string= action "new")
-             (check-unsaved)
              (let ((size (or size *default-part-size*)))
                (unless (and (listp size) (= 3 (length size))
                             (every (lambda (n) (typep n `(integer 1 ,+voxel-max-size+))) size))
                  (error "Taille ~s : attendu [w, h, d] de 1 à ~d." size +voxel-max-size+))
-               (set-document scene (make-document :model (make-new-model size)))
-               (format nil "Nouveau modèle : une pièce de ~{~d~^ × ~}." size)))
+               (open-tab scene (make-document :model (make-new-model size)))
+               (format nil "Nouveau modèle dans l'onglet ~d : une pièce de ~{~d~^ × ~}."
+                       (tab-set-active (scene-tabs scene)) size)))
             (t (error "Action inconnue : ~a." action))))))
 
 (define-mcp-tool "voxel_undo"
