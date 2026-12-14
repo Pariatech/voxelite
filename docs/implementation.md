@@ -146,6 +146,89 @@ Chaque outil passe par `call-in-main-thread` et par les commandes du §2.4 : une
 7. ✅ **Planches de sprites** et chargement d'un modèle dans rogue-dungeon-crawler (validation du module game-kit en conditions réelles). Planches : `export/sprites.lisp`, rendu hors écran par le shader propre (fond transparent, `read-render-target-rgba` de game-kit), vue orthographique de face (ou `pitch`), lumière fixe par rapport à la caméra, cadrage commun à toutes les cases ; description `.lisp` lue par `read-sprite-sheet-description` de rogue-dungeon-crawler. Chargement dans le jeu : **en glTF, pas en `.vxl`** (choix de l'utilisateur : un format standard) ; game-kit a un lecteur glTF général (`gltf.lisp` : `.glb` et `.gltf`, hiérarchie, couleur de base, animations LINEAR / STEP / CUBICSPLINE, pose sans allocation, dessin par le shader PS1 ou propre). La scène d'essai du jeu montre un coffre et un chevalier en glTF et le même chevalier en planche de sprites.
 8. **Sculpture** (idée de l'utilisateur, plan à écrire et à faire relire) : ébaucher en gros blocs, puis subdiviser (×2, ×4, ×8) pour sculpter et ajouter du détail. Piste retenue : une taille de voxel par pièce (« Subdiviser » coupe chaque bloc en 2³, 4³ ou 8³ de même couleur ; un détail fin va dans une pièce enfant plus fine), puis des pinceaux de sculpture (creuser / ajouter au pinceau rond, adoucir, chanfreiner). Écartée pour l'instant : la subdivision bloc par bloc (octree : tout le stockage, le maillage et les outils à refaire, jonctions en T entre tailles).
 
+### Jalon 8 : sculpture (plan, à relire)
+
+**Idée.** On ébauche en gros blocs, puis on affine : une pièce passe à une
+finesse ×2, ×4 ou ×8 (chaque bloc devient 2³, 4³ ou 8³ voxels de sa couleur,
+la forme ne bouge pas), et on la sculpte : creuser, ajouter, adoucir, petits
+détails. Un détail plus fin qu'une pièce va dans une pièce enfant plus fine.
+
+**Unités.** L'unité du modèle est le **bloc** (le voxel d'aujourd'hui). Chaque
+pièce a une **finesse** `r` ∈ {1, 2, 4, 8} : ses voxels mesurent 1/r bloc. Ce
+qui place les pièces est **en blocs** : décalage, pivot, déplacements des clés,
+taille affichée. Ainsi, subdiviser une pièce ne déplace rien : ni elle, ni ses
+enfants, ni ses clés. Les coordonnées des voxels (outils, sélection, `voxel_set`,
+`voxel_slice`) restent celles de la pièce, en voxels fins. La finesse est
+absolue (par rapport au bloc), pas relative au parent ; une nouvelle pièce
+enfant prend celle de son parent.
+
+**game-kit (`voxel-model.lisp`, `voxel-file.lisp`, shaders).**
+- `voxel-part-resolution` (1 par défaut). La pose garde deux matrices par
+  pièce : le **repère** (en blocs, sans l'échelle : celui que voient les
+  enfants, le gizmo, les clés) et la matrice des **voxels** = repère × échelle
+  1/r (dessin, visée, boîtes). `voxel-pose-matrix` reste celle des voxels (rien
+  ne change pour le code qui l'utilise) ; `voxel-pose-frame` donne le repère.
+  Sans allocation, comme aujourd'hui.
+- Le pivot, aujourd'hui en voxels de la pièce, passe en blocs ; pour r = 1
+  c'est la même valeur.
+- `.vxl` version 2 : `:resolution r` par pièce (omis si 1). Un fichier version 1
+  se lit tel quel (tout à r = 1) ; on écrit toujours la version 2.
+- Shaders (PS1 et propre) : la normale est mise à l'échelle par la matrice du
+  modèle (longueur 1/r) ; le test « sommet sans normale » (`dot(n, n) > 0.25`)
+  doit se faire sur la normale du sommet avant transformation, puis normaliser.
+  Sinon une pièce fine serait éclairée sans direction.
+- Limite : 256 voxels par axe et par pièce. Une pièce de 40 blocs ne passe pas
+  à ×8 (320) : la commande refuse et le dit. Mémoire : 1 octet par voxel ; une
+  pièce de 256³ fait 16 Mo, son entrée d'historique aussi.
+
+**voxelite.**
+1. **Subdiviser / Simplifier** (`doc-set-part-resolution doc index r`, une
+   entrée d'historique de structure) : ×k recopie chaque voxel en k³ ;
+   l'inverse garde, par cellule de k³, la couleur la plus présente si au moins
+   la moitié est pleine, sinon vide (perte de détail, d'où l'annulation).
+   Panneau des pièces : rangée « Finesse » ×1 ×2 ×4 ×8 (le bouton actif est
+   la finesse courante) ; taille affichée en voxels et en blocs. `voxel_part`
+   `set` avec `resolution` ; `voxel_info` la donne.
+2. **Tout ce qui suppose des voxels d'un bloc** passe par la finesse :
+   visée (`pick.lisp` : l'inverse de la matrice n'est plus rigide, utiliser
+   S⁻¹ × inverse rigide du repère), contour, curseur et grille de la pièce
+   active (les traits gardent une épaisseur constante), symétrie (centre de la
+   pièce, inchangé), changement de parent et redimensionnement (pivot et
+   décalage en blocs), gizmo (au repère, en blocs ; flèches par crans d'un voxel
+   de la pièce), Alt + flèches (un voxel de la pièce, Maj : un bloc).
+3. **Exports** : glTF et OBJ mettent chaque pièce à son échelle (sommets × 1/r ×
+   `scale`) ; glTF garde les nœuds en blocs. Planches : rien à changer (la pose
+   suffit). Le maillage étanche (jonctions en T) reste par pièce.
+4. **Pinceaux de sculpture** (nouvelle forme « Rond », pour Poser, Effacer,
+   Peindre) : une boule de rayon R voxels (1 à 16, - et = comme le pinceau
+   cube) centrée sur la case visée, appliquée le long du trait ; Effacer creuse
+   dans la surface visée, Poser ajoute sur la face visée. Symétrie appliquée.
+5. **Adoucir** (nouvelle action, à la souris dans une boule de rayon R, ou
+   sur la sélection) : un voxel plein entouré de moins de 9 pleins sur ses 26
+   voisins est retiré ; un vide entouré de plus de 17 pleins est rempli (de la
+   couleur la plus présente autour). Un passage par trait, sur un instantané
+   (pas d'effet de cascade dans le même passage). Les seuils seront réglés à
+   l'essai.
+
+**Étapes et vérifications.** (a) game-kit : finesse, pose à deux matrices,
+`.vxl` v2, shaders ; tests (pose d'une pièce ×2 et de son enfant, aller-retour
+v1 → v2, pas d'allocation). (b) voxelite : Subdiviser / Simplifier, visée,
+panneau, MCP, exports ; tests (la forme ne bouge pas, annulation, la visée
+d'une pièce ×4, glTF d'une pièce ×2 aux mêmes bornes dans Blender). (c)
+pinceau Rond et Adoucir ; tests sur des formes connues (un cube adouci perd
+ses coins). Essai à la souris, benchmark (0 octet par image), un commit par
+étape.
+
+**Pas maintenant.** Subdivision bloc par bloc (octree), finesse ×16, finesse
+différente selon les axes, chanfrein d'arêtes (Adoucir le couvre en partie),
+pinceaux « gonfler » et « aplatir ».
+
+**Questions ouvertes.**
+- La finesse ×8 au plus suffit-elle ?
+- Simplifier : la règle « au moins la moitié pleine, couleur la plus
+  présente » convient-elle ?
+- Veux-tu le chanfrein dès ce jalon ?
+
 ### À faire plus tard (animation)
 
 Proposé, pas encore fait, à peu près du plus utile au moins urgent :
