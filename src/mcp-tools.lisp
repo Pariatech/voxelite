@@ -186,8 +186,14 @@ nombre de voxels changés."
 (define-mcp-tool "voxel_file"
     ((action "action" "string" "new : nouveau modèle ; open : ouvrir ; save : enregistrer ; export : exporter (format)."
              :required t :enum ("new" "open" "save" "export"))
-     (export-format "format" "string" "Pour export : obj (+ .mtl et texture palette) ou gltf (.glb, hiérarchie des pièces). Les deux par défaut."
-             :enum ("obj" "gltf"))
+     (export-format "format" "string" "Pour export : obj (+ .mtl et texture palette), gltf (.glb, hiérarchie des pièces, clips) ou sprites (planche PNG : 5 rangées de directions, de face à dos par la droite × les images des clips, + sa description .lisp pour make-sprite-sheet de rogue-dungeon-crawler). obj et gltf par défaut."
+             :enum ("obj" "gltf" "sprites"))
+     (clips "clips" "array" "Pour sprites : noms des clips (tous par défaut).")
+     (step "step" "integer" "Pour sprites : une image de la planche toutes les step images du clip (2 par défaut : 12 images/s).")
+     (cell "cell" "integer" "Pour sprites : côté d'une case en pixels (64 par défaut).")
+     (pitch "pitch" "number" "Pour sprites : degrés de la caméra au-dessus de l'horizon (0 par défaut : base au bas des cases).")
+     (facing "facing" "string" "Pour sprites : l'avant du modèle (+z par défaut)." :enum ("+z" "-z" "+x" "-x"))
+     (voxel-size "voxel_size" "number" "Pour sprites : taille d'un voxel en mètres dans le jeu (0,0625 par défaut).")
      (scale "scale" "number" "Pour export : taille d'un voxel dans le fichier (1 par défaut).")
      (path "path" "string" "Fichier .vxl (relatif : dans models/). Pour open, et save sous un autre nom.")
      (size "size" "array" "Pour new : [w, h, d] de la première pièce (32 × 32 × 32 par défaut).")
@@ -201,7 +207,17 @@ un modèle modifié sans force."
              (when (and (doc-modified-p doc) (not force))
                (error "Le modèle ~a a des modifications non enregistrées : enregistrer, ou force."
                       (doc-title doc)))))
-      (cond ((string= action "export")
+      (cond ((and (string= action "export") (equal export-format "sprites"))
+             (format nil "Exporté : ~{~a~^, ~}."
+                     (apply #'scene-export-sprites scene
+                            (append (and path (list :name (pathname-name path)))
+                                    (and clips (list :clips (coerce clips 'list)))
+                                    (and step (list :step (max 1 step)))
+                                    (and cell (list :cell (max 8 (min 512 cell))))
+                                    (and pitch (list :pitch pitch))
+                                    (and facing (list :facing (intern (string-upcase facing) :keyword)))
+                                    (and voxel-size (list :voxel-size voxel-size))))))
+            ((string= action "export")
              (let ((written (loop for f in (if export-format (list (if (string= export-format "obj") :obj :gltf))
                                                 '(:obj :gltf))
                                   append (doc-export doc f (and path (pathname-name path)) (or scale 1)))))

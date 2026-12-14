@@ -379,6 +379,11 @@ note la poignée sous la souris. Sans allocation."
                  (error (e) (say scene "Échec de l'enregistrement : ~a" e))))
               ((scene-stroke scene))
               ((key-pressed-p :key-n) (new-model scene (shift-down-p)))
+              ((and (key-pressed-p :key-e) (shift-down-p))
+               ;; Planche de sprites (export/sprites.lisp, chargé après).
+               (handler-case
+                   (say scene "Planche : ~a" (file-namestring (first (funcall 'scene-export-sprites scene))))
+                 (error (e) (say scene "Échec de la planche : ~a" e))))
               ((key-pressed-p :key-e)
                (handler-case
                    (let ((files (append (doc-export (scene-document scene) :obj)

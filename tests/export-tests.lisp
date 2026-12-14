@@ -99,3 +99,38 @@
                  (* 4 (gethash "count" accessor)
                     (cdr (assoc (gethash "type" accessor) '(("SCALAR" . 1) ("VEC2" . 2) ("VEC3" . 3))
                                 :test #'string=))))))))))
+
+(test sprite-sheet-plan-and-framing
+  (let* ((doc (arm-doc))
+         (model (voxelite::doc-model doc)))
+    ;; Sans clip : une image de repos.
+    (is (equal '(("repos" nil (0) 5 0)) (voxelite::sprite-plan model)))
+    (voxelite::doc-add-clip doc :name "marche" :frames 24 :loop t)
+    (voxelite::doc-add-clip doc :name "mort" :frames 10 :loop nil)
+    (let ((plan (voxelite::sprite-plan model :step 4)))
+      (is (equal '("marche" "mort") (mapcar #'first plan)))
+      (is (equal '(0 4 8 12 16 20) (third (first plan))) "Une boucle ne répète pas sa première image.")
+      (is (equal '(0 4 8 10) (third (second plan))) "Sans boucle : la dernière image en plus.")
+      (is (= 10 (fourth (first plan))) "4 images à 24/s : 10 images de jeu à 60/s.")
+      (is (= 6 (fifth (second plan))))
+      (is (= 10 (voxelite::sprite-columns plan)))
+      (let ((text (voxelite::sprite-description plan "a.png" 10 16 0.0625)))
+        (is (search ":columns 10" text))
+        (is (search "(:MARCHE 0 6 10)" text))
+        (is (search ":width 1.000" text))))
+    ;; Cadrage : le corps 8³ et le bras (x de 8 à 10) ; centre au sol, sur l'axe.
+    (multiple-value-bind (cx cy cz size bottom)
+        (voxelite::sprite-framing model (voxelite::sprite-plan model :clips '("marche")) :margin 0)
+      (is (equal '(1.0 0.0 0.0) (list cx cy cz)))
+      (is (< (abs bottom) 1e-5) "De face : le sol au bas de la case.")
+      ;; De côté (rangée 2), la largeur vue est la profondeur 8 ; de face, 10 ;
+      ;; en trois quarts, la diagonale : (10 + 8) / √2 ≈ 12,7.
+      (is (< 12.6 size 12.8)))
+    ;; Les directions : rangée 0 de face (caméra vers +Z), 2 à la droite du modèle (-X).
+    (is (every (lambda (a b) (< (abs (- a b)) 1e-5))
+               '(0 0 1) (multiple-value-list (voxelite::sprite-camera-basis 0 :+z 0))))
+    (multiple-value-bind (bx by bz rx) (voxelite::sprite-camera-basis 2 :+z 0)
+      (is (< (abs (- bx -1)) 1e-5))
+      (is (< (abs by) 1e-5))
+      (is (< (abs bz) 1e-5))
+      (is (< (abs (- rx 0)) 1e-5)))))

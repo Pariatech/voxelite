@@ -69,8 +69,17 @@ Erreur si elle n'existe pas."
     (or (voxel-model-part model (or designator (doc-active-part doc)))
         (error "Pas de pièce ~s (~d pièces)." designator (voxel-model-part-count model)))))
 
+(defvar *title-cache* (cons nil "sans titre")
+  "Le dernier chemin vu par DOC-TITLE et son nom de fichier : le panneau le
+demande à chaque image, et FILE-NAMESTRING alloue.")
+
 (defun doc-title (doc)
-  (if (doc-path doc) (file-namestring (doc-path doc)) "sans titre"))
+  (let ((path (doc-path doc)))
+    (cond ((null path) "sans titre")
+          ((eq path (car *title-cache*)) (cdr *title-cache*))
+          (t (let ((title (file-namestring path)))
+               (setf *title-cache* (cons path title))
+               title)))))
 
 ;;; Entrées d'historique
 

@@ -27,6 +27,7 @@
                (:file "cursor")
                (:file "gizmo")
                (:file "editor-scene")
+               (:file "export/sprites")
                (:file "mcp-tools")
                (:file "main")))
 
